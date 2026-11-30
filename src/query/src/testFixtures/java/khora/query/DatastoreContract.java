@@ -16,6 +16,7 @@ import khora.events.Assertion;
 import khora.events.Assertion.Literal;
 import khora.events.Assertion.Ref;
 import khora.events.Assertion.Value;
+import khora.events.Basic;
 import khora.events.By;
 import khora.events.Event;
 import khora.events.EventId;
@@ -189,6 +190,57 @@ public abstract class DatastoreContract {
     void statementsAboutARetractedThingStillShow() {
         assertEquals(expect(row(ref(garage))), unordered(Query.of(
                 new Filter(names(), new Condition.Compare("name", Op.EQ, text("Garage")))).returning("t")));
+    }
+
+    @Test
+    void aStatementAssertedTwiceIsTwoStatements() {
+        var again = event(1002, List.of(second.id()), Assertion.of(tile, NAME, text("Tile")));
+        log.append(List.of(again));
+        var tileNames = Query.of(new Filter(names(), new Condition.Compare("t", Op.EQ, ref(tile))))
+                .with(Query.Semantics.MULTISET);
+        assertEquals(expect(row(ref(tile), text("Tile")), row(ref(tile), text("Tile"))), unordered(tileNames));
+        log.append(List.of(event(1003, List.of(again.id()), Assertion.retraction(Identity.of(second.id(), 2)))));
+        assertEquals(expect(row(ref(tile), text("Tile"))), unordered(tileNames));
+    }
+
+    @Test
+    void aRetractionIsAStatementToo() {
+        assertEquals(expect(row(ref(garage), text("true"))),
+                unordered(Query.of(Scan.statements("s", Basic.RETRACTED, "v"))));
+    }
+
+    @Test
+    void retractingARetractionDoesNotRestoreItsTarget() {
+        var garageRetraction = Identity.of(second.id(), 0);
+        log.append(List.of(event(1002, List.of(second.id()), Assertion.retraction(garageRetraction))));
+        assertEquals(expect(row(ref(kitchen)), row(ref(studio)), row(ref(tile)), row(ref(paint)), row(ref(desk))),
+                unordered(Query.of(Scan.things("t"))));
+        assertEquals(expect(row(ref(garageRetraction), text("true"))),
+                unordered(Query.of(Scan.statements("s", Basic.RETRACTED, "v"))));
+    }
+
+    @Test
+    void aRetractionOfALaterTupleOfItsOwnEventHolds() {
+        log.append(List.of(event(1002, List.of(second.id()),
+                Assertion.retraction(Identity.local(1)), Assertion.entity(), named(1, "Shed"))));
+        assertEquals(expect(row(ref(kitchen)), row(ref(studio)), row(ref(tile)), row(ref(paint)), row(ref(desk))),
+                unordered(Query.of(Scan.things("t"))));
+    }
+
+    @Test
+    void oneAttributeHoldsValuesOfDifferentKinds() {
+        log.append(List.of(event(1002, List.of(second.id()),
+                Assertion.of(tile, BUDGET, integer(1)), Assertion.of(tile, BUDGET, text("1")))));
+        assertEquals(expect(row(integer(1)), row(text("1"))), unordered(Query.of(new Filter(
+                Scan.statements("t", BUDGET, "b"), new Condition.Compare("t", Op.EQ, ref(tile)))).returning("b")));
+    }
+
+    @Test
+    void stringsOrderByCodePoint() {
+        log.append(List.of(event(1002, List.of(second.id()),
+                Assertion.of(tile, NAME, text("￿")), Assertion.of(tile, NAME, text("😀")))));
+        var top = Query.of(names()).returning("name").orderedBy(Sort.descending("name")).page(2, 0);
+        assertEquals(List.of(row(text("😀")), row(text("￿"))), rows(top));
     }
 
     @Test

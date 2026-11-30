@@ -13,7 +13,7 @@ import khora.events.json.Json;
  * <p>Provisional: without kinds, values have no declared type; the order is by what each value is.
  */
 public final class Values {
-    /** Integers by number, then strings by UTF-16 code units, then references by identity. */
+    /** Integers by number, then strings by Unicode code points, then references by identity. */
     public static final Comparator<Value> ORDER = Comparator.comparingInt(Values::rank).thenComparing(Values::within);
 
     private Values() {}
@@ -54,9 +54,25 @@ public final class Values {
     private static int within(Value a, Value b) {
         return switch (a) {
             case Literal(Json.Int n) -> Long.compare(n.value(), ((Json.Int) ((Literal) b).value()).value());
-            case Literal(Json.Str s) -> s.value().compareTo(((Json.Str) ((Literal) b).value()).value());
+            case Literal(Json.Str s) -> codePoints(s.value(), ((Json.Str) ((Literal) b).value()).value());
             case Literal l -> throw new IllegalStateException("a literal is a string or an integer");
-            case Ref r -> r.id().value().compareTo(((Ref) b).id().value());
+            case Ref r -> codePoints(r.id().value(), ((Ref) b).id().value());
         };
+    }
+
+    /** {@code a} and {@code b} compared code point by code point, as Neo4j compares strings. */
+    private static int codePoints(String a, String b) {
+        int i = 0;
+        int j = 0;
+        while (i < a.length() && j < b.length()) {
+            int x = a.codePointAt(i);
+            int y = b.codePointAt(j);
+            if (x != y) {
+                return Integer.compare(x, y);
+            }
+            i += Character.charCount(x);
+            j += Character.charCount(y);
+        }
+        return Boolean.compare(i < a.length(), j < b.length());
     }
 }

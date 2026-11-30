@@ -9,7 +9,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.TreeMap;
+import khora.events.AcceptedAction;
+import khora.events.Assertion;
+import khora.events.Event;
 import khora.events.Frontier;
+import khora.events.log.InMemoryEventLog;
 import khora.query.EventsDatastore;
 import khora.query.Operator.Scan;
 import khora.query.Query;
@@ -62,7 +67,8 @@ class SnapshotTest {
     @Test
     void anEmptyDatastoreHasAnEmptySnapshot() {
         var snapshot = Neo4jTestServer.empty().snapshot();
-        assertEquals(new Snapshot(0, Frontier.empty(), Optional.empty(), List.of()), snapshot);
+        assertEquals(new Snapshot(0, new TreeMap<>(), List.of()), snapshot);
+        assertEquals(Frontier.empty(), snapshot.at());
     }
 
     @Test
@@ -76,11 +82,36 @@ class SnapshotTest {
     }
 
     @Test
+    void aSnapshotOfTheSameEventsInAnotherOrderIsRefused() {
+        var a = event(List.of(), 1);
+        var b = event(List.of(a), 2);
+        var c = event(List.of(a), 3);
+        var d = event(List.of(a), 4);
+        var abc = new InMemoryEventLog();
+        abc.append(List.of(a, b, c));
+        var adc = new InMemoryEventLog();
+        adc.append(List.of(a, d, c));
+        var store = Neo4jTestServer.empty();
+        store.catchUp(abc);
+        var snapshot = store.snapshot();
+        assertThrows(IllegalArgumentException.class, () -> store.rebuild(snapshot, adc));
+    }
+
+    @Test
     void aMalformedSnapshotIsRefused() throws IOException {
         var file = dir.resolve("bad.jsonl");
-        Files.writeString(file, "{\"type\":\"snapshot\",\"version\":2,\"position\":0,\"at\":[]}\n{\"type\":\"event\"}\n");
+        Files.writeString(file, "{\"heads\":[],\"position\":0,\"type\":\"snapshot\",\"version\":3}\n{\"type\":\"event\"}\n");
         assertThrows(IllegalArgumentException.class, () -> Snapshot.read(file));
-        Files.writeString(file, "{\"type\":\"snapshot\",\"version\":1,\"position\":0,\"at\":[]}\n");
+        Files.writeString(file, "{\"heads\":[],\"position\":2,\"type\":\"snapshot\",\"version\":3}\n");
         assertThrows(IllegalArgumentException.class, () -> Snapshot.read(file));
+        Files.writeString(file, "{\"at\":[],\"position\":0,\"type\":\"snapshot\",\"version\":2}\n");
+        assertThrows(IllegalArgumentException.class, () -> Snapshot.read(file));
+        Files.writeString(file, "{\"heads\":[],\"position\":0,\"type\":\"snapshot\",\"version\":3}\n");
+        assertEquals(new Snapshot(0, new TreeMap<>(), List.of()), Snapshot.read(file));
+    }
+
+    private static Event event(List<Event> causes, long recorded) {
+        return Event.create(causes.stream().map(Event::id).toList(), recorded, Optional.empty(),
+                new AcceptedAction(GeneratedLog.BY, Assertion.action(Assertion.entity())));
     }
 }

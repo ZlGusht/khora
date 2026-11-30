@@ -9,6 +9,8 @@ import khora.events.AcceptedAction;
 import khora.events.Assertion;
 import khora.events.Assertion.Literal;
 import khora.events.Assertion.Ref;
+import khora.events.Assertion.Value;
+import khora.events.Basic;
 import khora.events.Event;
 import khora.events.Identity;
 import khora.events.json.Json;
@@ -16,8 +18,8 @@ import khora.events.log.InMemoryEventLog;
 import org.junit.jupiter.api.Test;
 
 /**
- * What the datastore keeps: entities with their attributes, and relationships between them. No
- * events and no statements.
+ * What the datastore keeps: entities, and each statement about them as a relationship to a value
+ * or to another thing. No events.
  */
 class GraphShapeTest {
     private static final Identity NAME = Identity.named("name");
@@ -25,7 +27,7 @@ class GraphShapeTest {
     private static final Identity PROJECT = Identity.named("project");
 
     @Test
-    void anEntityIsANodeWithItsAttributesAndAReferenceIsARelationship() {
+    void anEntityIsANodeAndEachStatementARelationship() {
         var log = new InMemoryEventLog();
         var first = event(List.of(), Assertion.entity(), Assertion.of(Identity.local(0), NAME, text("Kitchen")),
                 Assertion.of(Identity.local(0), BUDGET, new Literal(new Json.Int(300))));
@@ -38,44 +40,51 @@ class GraphShapeTest {
         var store = Neo4jTestServer.empty();
         store.catchUp(log);
 
-        var snapshot = store.snapshot();
-        assertEquals(sorted(List.of(
-                entity(kitchen, Map.of(NAME, "{\"literal\":\"Kitchen\"}", BUDGET, "{\"literal\":300}")),
-                entity(tile, Map.of(NAME, "{\"literal\":\"Tile\"}")),
-                "{\"attribute\":\"" + PROJECT.value() + "\",\"statement\":\"" + Identity.of(second.id(), 2).value()
-                        + "\",\"target\":\"" + kitchen.value() + "\",\"thing\":\"" + tile.value() + "\",\"type\":\"relation\"}")),
-                sorted(snapshot.rows()));
-        assertEquals(Map.of("Entity", 2L, "Progress", 1L, "Thing", 2L, "relationships", 1L), store.shape());
+        assertEquals(sorted(List.of(thing("entity", kitchen), thing("entity", tile),
+                statement(Identity.of(first.id(), 1), kitchen, NAME, text("Kitchen")),
+                statement(Identity.of(first.id(), 2), kitchen, BUDGET, new Literal(new Json.Int(300))),
+                statement(Identity.of(second.id(), 1), tile, NAME, text("Tile")),
+                statement(Identity.of(second.id(), 2), tile, PROJECT, new Ref(kitchen)))),
+                sorted(store.snapshot().rows()));
+        assertEquals(Map.of("Entity", 2L, "Progress", 1L, "Thing", 2L, "Value", 3L, "relationships", 4L), store.shape());
     }
 
     @Test
-    void aRetractionDeletesWhatItsTargetAsserted() {
+    void aRetractionDeletesWhatItsTargetAssertedAndStaysAsAStatement() {
         var log = new InMemoryEventLog();
         var first = event(List.of(), Assertion.entity(), Assertion.of(Identity.local(0), NAME, text("Kitchen")),
                 Assertion.entity(), Assertion.of(Identity.local(2), PROJECT, new Ref(Identity.local(0))));
         var kitchen = Identity.of(first.id(), 0);
+        var name = Identity.of(first.id(), 1);
         var tile = Identity.of(first.id(), 2);
-        var second = event(List.of(first), Assertion.retraction(Identity.of(first.id(), 1)),
-                Assertion.retraction(Identity.of(first.id(), 3)), Assertion.retraction(tile));
+        var project = Identity.of(first.id(), 3);
+        var second = event(List.of(first), Assertion.retraction(name), Assertion.retraction(project),
+                Assertion.retraction(tile));
         log.append(List.of(first, second));
         var store = Neo4jTestServer.empty();
         store.catchUp(log);
 
-        assertEquals(sorted(List.of(entity(kitchen, Map.of()),
-                "{\"attributes\":{},\"id\":\"" + tile.value() + "\",\"type\":\"thing\"}")),
+        assertEquals(sorted(List.of(thing("entity", kitchen), thing("thing", name), thing("thing", tile),
+                thing("thing", project),
+                statement(Identity.of(second.id(), 0), name, Basic.RETRACTED, text("true")),
+                statement(Identity.of(second.id(), 1), project, Basic.RETRACTED, text("true")),
+                statement(Identity.of(second.id(), 2), tile, Basic.RETRACTED, text("true")))),
                 sorted(store.snapshot().rows()));
+        assertEquals(Map.of("Entity", 1L, "Progress", 1L, "Thing", 4L, "Value", 3L, "relationships", 3L), store.shape());
     }
 
     private static List<String> sorted(List<String> rows) {
         return rows.stream().sorted().toList();
     }
 
-    private static String entity(Identity id, Map<Identity, String> attributes) {
-        var members = new java.util.TreeMap<String, String>();
-        attributes.forEach((k, v) -> members.put(k.value(), v));
-        var body = new StringBuilder();
-        members.forEach((k, v) -> body.append(body.isEmpty() ? "" : ",").append('"').append(k).append("\":[").append(v).append(']'));
-        return "{\"attributes\":{" + body + "},\"id\":\"" + id.value() + "\",\"type\":\"entity\"}";
+    private static String thing(String type, Identity id) {
+        return Json.Obj.of(Map.of("type", new Json.Str(type), "id", new Json.Str(id.value()))).canonical();
+    }
+
+    private static String statement(Identity id, Identity thing, Identity attribute, Value value) {
+        return Json.Obj.of(Map.of("type", new Json.Str("statement"), "statement", new Json.Str(id.value()),
+                "thing", new Json.Str(thing.value()), "attribute", new Json.Str(attribute.value()),
+                "value", Assertion.valueJson(value))).canonical();
     }
 
     private static Event event(List<Event> causes, Assertion... tuples) {

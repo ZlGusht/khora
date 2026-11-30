@@ -52,7 +52,17 @@ class EquivalenceTest {
                 Query.of(Aggregate.count(owners, List.of("o"), "n")).with(Query.Semantics.MULTISET),
                 Query.of(Aggregate.of(sizes, List.of("t"), Function.SUM, "size", "s")).with(Query.Semantics.MULTISET),
                 Query.of(Aggregate.of(names, List.of(), Function.MAX, "name", "m")),
-                Query.of(names).returning("name").orderedBy(Sort.descending("name")).page(3, 5));
+                Query.of(names).returning("name").orderedBy(Sort.descending("name")).page(3, 5),
+                Query.of(names).with(Query.Semantics.MULTISET),
+                Query.of(names).returning("name").with(Query.Semantics.MULTISET),
+                Query.of(new Filter(Scan.things("t"), new Condition.Has("t", NAME,
+                        new Literal(new Json.Str("renamed 3"))))),
+                Query.of(new Filter(sizes, new Condition.Compare("size", Op.LT, new Literal(new Json.Str("size 2"))))),
+                Query.of(Aggregate.count(names, List.of("name"), "n")).with(Query.Semantics.MULTISET)
+                        .orderedBy(Sort.descending("n"), Sort.ascending("name")),
+                Query.of(Aggregate.of(sizes, List.of("t"), Function.MIN, "size", "m")),
+                Query.of(new Not(owners, new Filter(Scan.things("o"), new Condition.Has("o", SIZE))))
+                        .with(Query.Semantics.MULTISET));
     }
 
     @ParameterizedTest
