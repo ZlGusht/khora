@@ -12,7 +12,42 @@ Java 25 everywhere: the code is compiled and tested with Java 25, and the Gradle
 | `query` | `khora.query` | Searches as data: a `Query` is an envelope (frontier, set or multiset, returned columns, order, page) around a body of operators, `Scan`, `Filter`, `Not` and `Aggregate`, checked when it is built. Its canonical JSON is stored as the value of the `khora/query` attribute. A `Datastore` answers queries. `EventsDatastore` works answers out from a log's events, through `Evaluator` over a `Graph`: it is the reference for tests only, to be moved to the test fixtures. Test fixture: `DatastoreContract`, the tests every datastore must pass. Depends on `events`. |
 | `datastore-neo4j` | `khora.query.neo4j` | The graph datastore on Neo4j: `Neo4jDatastore` takes in a log's events (`catchUp`, `follow`) and keeps what they assert as it stands now. An entity is a node, and each statement about it is a relationship typed by the attribute, to the thing it names or to a value node; a retraction deletes what its target asserted. Events are not stored. It answers queries at everything it has taken in, each as one Cypher query. A `Snapshot` is its content at a position, as JSON lines; `rebuild` restores one and catches up with the log. Tests run against real Neo4j in Docker. Depends on `query`. |
 
-Design, decisions and measurements: the runs `blob/Issue #18 Event types ids and clock.md` (`events`, `surfaces`), `blob/Issue #21 Surface contract types.md` `blob/Issue #19 Log store on NATS.md` (`log-nats`) `blob/Issue #25 Query as a data structure.md` (`query`) and `blob/Issue #23 Graph datastore on Neo4j.md` (`datastore-neo4j`).
+## Layout and build files
+
+A path like `src/events/src/main/java/khora/events/Event.java` reads in four parts:
+
+| Part | What it is |
+| --- | --- |
+| `src/` | the repository's code folder |
+| `events/` | the Gradle module |
+| `src/main/java/` | Gradle's place for a module's main code; tests are in `src/test/java/`, test fixtures in `src/testFixtures/java/` |
+| `khora/events/` | the Java package, `khora.events` |
+
+The build files are Gradle scripts in the Kotlin DSL (`.kts`); the code itself is all Java.
+
+| File | Says |
+| --- | --- |
+| `settings.gradle.kts` | which modules exist, and the folder of each |
+| `build.gradle.kts` (root) | what every module shares: the Java 25 toolchain, JUnit, Maven Central |
+| `src/<module>/build.gradle.kts` | the module's own plugins and dependencies |
+| `gradle/libs.versions.toml` | the versions of outside libraries, named as `libs.<name>` |
+
+How modules depend on each other:
+
+- `events` depends on nothing.
+- `surfaces` and `log-nats` depend on `events`, and not on each other. So the kernel runs on any `EventLog`, and only `log-nats` sees NATS.
+- `query` depends on `events`.
+- `datastore-neo4j` depends on `query`.
+
+The words the module build files use:
+
+- `api(…)`: a dependency whose types appear in this module's public types, so modules using this one see it too.
+- `implementation(…)`: a dependency used only inside this module.
+- `testFixtures`: code other modules' tests may use, such as `InMemoryEventLog`. `java-test-fixtures` makes it; `testImplementation(testFixtures(project(":events")))` uses it.
+
+To add a module: create `src/<module>/build.gradle.kts`, add two lines to `settings.gradle.kts` as for the others, and depend on `events` with `api` or `implementation`.
+
+Design, decisions and measurements: the runs `blob/Issue #18 Event types ids and clock.md` (`events`, `surfaces`), `blob/Issue #21 Surface contract types.md`, `blob/Issue #19 Log store on NATS.md` (`log-nats`), `blob/Issue #25 Query as a data structure.md` (`query`) and `blob/Issue #23 Graph datastore on Neo4j.md` (`datastore-neo4j`).
 
 ## Prerequisites
 
@@ -63,7 +98,7 @@ Most code goes through the `Kernel` instead, which checks `Causality`, asks the 
 - `append` stores all events or none. An exception does not always mean "not stored": after a timeout the batch may be stored whole. Appending the same events again is safe.
 - An event is stored once: within NATS's deduplication window (2 minutes) by its id; beyond it, ids are salted content hashes, so different events never share one.
 - More than 1000 events in one append are refused.
-- `about` reads the whole log: there is no index yet.
+- `about` reads the whole log, a page at a time: there is no index yet.
 - Following may stop on an event it cannot read; the log logs the position.
 
 For tests of code that uses the log, depend on the `events` module's test fixtures and use `InMemoryEventLog`. To check a new `EventLog`, extend `EventLogContract`; to check a new `Datastore`, extend `DatastoreContract` from the `query` module's test fixtures.
