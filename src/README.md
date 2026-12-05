@@ -7,7 +7,7 @@ Java 25 everywhere: the code is compiled and tested with Java 25, and the Gradle
 | Module | Package | What it holds |
 | --- | --- | --- |
 | `events` | `khora.events`, `khora.events.json`, `khora.events.log` | Events and the log. An `Event` is something that happened, kept with what it knew of; an accepted action, whose asserts are tuples `(identity, attribute, value)`, is its one kind so far. Ids are salted hashes of canonical JSON; recorded time is a hybrid logical clock; frontiers are sets of events closed under causes; `Causality` checks an event against what it knew. `EventLog` stores events. Test fixtures: `InMemoryEventLog` and `EventLogContract`, the tests every log must pass. No dependencies. |
-| `surfaces` | `khora.surfaces`, `khora.surfaces.stub` | Surfaces, in the language of events: a `Surface` receives the events its interests match and emits actions in response; an `Authority` accepts or rejects actions on its things; the `Kernel` turns accepted actions into events in an `EventLog` and delivers them. `Projects` is a stub authority. |
+| `surfaces` | `khora.surfaces`, `khora.surfaces.stub` | Surfaces, in the language of events: a `Surface` receives the events its interests match and emits actions in response; an `Authority` accepts or rejects actions on its things; the `Kernel` turns accepted actions into events in an `EventLog` and delivers them. `Projects` is a stub authority. Test fixtures (`khora.surfaces.contract`): `AuthorityContract` and `SurfaceContract`, the tests every authority and surface must pass, as scenarios through the kernel; `Echo`, a reference surface. |
 | `log-nats` | `khora.events.log.nats` | `NatsEventLog`: the event log on NATS JetStream. Tests run against real NATS in Docker. `bench` source set: `LogBench`. |
 | `query` | `khora.query` | Searches as data: a `Query` is an envelope (frontier, set or multiset, returned columns, order, page) around a body of operators, `Scan`, `Filter`, `Not` and `Aggregate`, checked when it is built. Its canonical JSON is stored as the value of the `khora/query` attribute. A `Datastore` answers queries. `EventsDatastore` works answers out from a log's events, through `Evaluator` over a `Graph`: it is the reference for tests only, to be moved to the test fixtures. Test fixture: `DatastoreContract`, the tests every datastore must pass. Depends on `events`. |
 | `datastore-neo4j` | `khora.query.neo4j` | The graph datastore on Neo4j: `Neo4jDatastore` takes in a log's events (`catchUp`, `follow`) and keeps what they assert as it stands now. An entity is a node, and each statement about it is a relationship typed by the attribute, to the thing it names or to a value node; a retraction deletes what its target asserted. Events are not stored. It answers queries at everything it has taken in, each as one Cypher query. A `Snapshot` is its content at a position, as JSON lines; `rebuild` restores one and catches up with the log. Tests run against real Neo4j in Docker. Depends on `query`. |
@@ -47,7 +47,7 @@ The words the module build files use:
 
 To add a module: create `src/<module>/build.gradle.kts`, add two lines to `settings.gradle.kts` as for the others, and depend on `events` with `api` or `implementation`.
 
-Design, decisions and measurements: the runs `blob/Issue #18 Event types ids and clock.md` (`events`, `surfaces`), `blob/Issue #21 Surface contract types.md`, `blob/Issue #19 Log store on NATS.md` (`log-nats`), `blob/Issue #25 Query as a data structure.md` (`query`) and `blob/Issue #23 Graph datastore on Neo4j.md` (`datastore-neo4j`).
+Design, decisions and measurements: the runs `blob/Issue #18 Event types ids and clock.md` (`events`, `surfaces`), `blob/Issue #21 Surface contract types.md`, `blob/Issue #19 Log store on NATS.md` (`log-nats`), `blob/Issue #22 Contract tests for surfaces and authorities.md` (the contracts), `blob/Issue #25 Query as a data structure.md` (`query`) and `blob/Issue #23 Graph datastore on Neo4j.md` (`datastore-neo4j`).
 
 ## Prerequisites
 
@@ -118,6 +118,13 @@ try (var store = Neo4jDatastore.open("bolt://localhost:7687", "neo4j", "khora-de
 - Attribute identities are used as they are, as relationship types.
 - `catchUp`, `follow` and `rebuild(Snapshot.read(file), log)` refuse a log other than the one the datastore took its events from. `rebuild` restores a snapshot and takes in the rest of the log.
 - While following, each new event is a signal to catch up, so an event that failed to be taken in is taken in with the next one.
+
+To check a new `Authority` or `Surface`, depend on the `surfaces` module's test fixtures and extend `AuthorityContract` or `SurfaceContract` with your scenarios (`Scenario.named(...).given(...).when(...).then(...)`); each scenario is also held to the contract's general rules. `ProjectsContractTest` and `EchoContractTest` are examples. Some things to know when writing scenarios:
+
+- A write based on a read needs both `.knew(read)` and `.link("based_on", read)`.
+- A thing's first tuple, `/0`, is the entity itself, so its first attribute is `Ref.tuple(step, 1)`.
+- Give `Then.rejected` the reason text; without it, a scenario may pass for the wrong reason.
+- `SurfaceContract` checks what a surface receives and emits, not what a view shows.
 
 ## Run NATS locally
 
