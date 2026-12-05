@@ -192,23 +192,23 @@ From stage 2 on, whoever's system needs a kernel capability first builds it agai
 
 ### Stage 1: kernel core
 
-| ID | Task | Done when | Needs | Owner |
-| --- | --- | --- | --- | --- |
-| K1 | Event types: action, outcome, effect, observation. Content-hash ids over causes. Hybrid logical clock. | An event round-trips. A frontier that lacks an event's cause is refused. An effect whose cause is neither an accepted outcome nor an observation is refused. | D1 | |
-| K2 | Log store prototype on the candidates | The issue #4 measurements exist for each candidate | K1 | |
-| K3 | Append path: an action, then its outcome and effects together or not at all | A rejected action leaves its action and a rejected outcome, and no effects | K2 | |
-| K4 | Surface contract, declaration and context as types. Each call is one action. | A stub surface implements them | D1 | |
-| K5 | Contract test suite, in the chosen test format | It covers the base contract, each declared capability, conditional writes and past reads | K4, D4 | |
-| K6 | State datastore: entities and relations materialized from effects | It passes K5. A rebuild from a snapshot equals a rebuild from the start of the log. | K3, K4 | |
-| K7 | Frontiers and past reads, by recorded or occurred time | A read at a later frontier waits or returns partial. A past read sees old data and old kinds. | K6 | |
-| K8 | `Query` as a data structure, with `Scan`, `Filter`, `Aggregate` and `Not` | A query is stored and validated. Reads in the stage 1 demo run as queries. | K6 | |
-| K9 | Conditional writes | A failed condition gives a rejected outcome. The call answers "unconfirmed" and the outcome arrives through `changes`. | K6, D5 | |
-| K10 | Reads as actions | An accepted read has an action and an outcome, and no effects | K3, K4 | |
-| K11 | Authentication at the API boundary. Not designed: 0YE is a stub. | A short design is agreed, then implemented | | |
-| K12 | API for people and outside agents: read, write, changes | The stage 1 demo runs through it | K4, K11 | |
-| K13 | Definitions in their own files: kinds, behaviors, surface definitions | No definition is written inside engine code | K6 | |
-| B1 | Base system: history view of the log | One entity's history, recent events in a scope, and the action behind any effect | K7, K8 | |
-| B2 | Base system: generic entity view | A person can create, change and view entities without a domain system | K12, D6 | |
+| ID  | Task                                                                                                   | Done when                                                                                                                                                    | Needs   | Owner |
+| --- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | ----- |
+| K1  | Event types: action, outcome, effect, observation. Content-hash ids over causes. Hybrid logical clock. | An event round-trips. A frontier that lacks an event's cause is refused. An effect whose cause is neither an accepted outcome nor an observation is refused. | D1      |       |
+| K2  | Log store prototype on the candidates                                                                  | The issue #4 measurements exist for each candidate                                                                                                           | K1      |       |
+| K3  | Append path: an action, then its outcome and effects together or not at all                            | A rejected action leaves its action and a rejected outcome, and no effects                                                                                   | K2      |       |
+| K4  | Surface contract, declaration and context as types. Each call is one action.                           | A stub surface implements them                                                                                                                               | D1      |       |
+| K5  | Contract test suite, in the chosen test format                                                         | It covers the base contract, each declared capability, conditional writes and past reads                                                                     | K4, D4  |       |
+| K6  | State datastore: entities and relations materialized from effects                                      | It passes K5. A rebuild from a snapshot equals a rebuild from the start of the log.                                                                          | K3, K4  |       |
+| K7  | Frontiers and past reads, by recorded or occurred time                                                 | A read at a later frontier waits or returns partial. A past read sees old data and old kinds.                                                                | K6      |       |
+| K8  | `Query` as a data structure, with `Scan`, `Filter`, `Aggregate` and `Not`                              | A query is stored and validated. Reads in the stage 1 demo run as queries.                                                                                   | K6      |       |
+| K9  | Conditional writes                                                                                     | A failed condition gives a rejected outcome. The call answers "unconfirmed" and the outcome arrives through `changes`.                                       | K6, D5  |       |
+| K10 | Reads as actions                                                                                       | An accepted read has an action and an outcome, and no effects                                                                                                | K3, K4  |       |
+| K11 | Authentication at the API boundary. Not designed: 0YE is a stub.                                       | A short design is agreed, then implemented                                                                                                                   |         |       |
+| K12 | API for people and outside agents: read, write, changes                                                | The stage 1 demo runs through it                                                                                                                             | K4, K11 |       |
+| K13 | Definitions in their own files: kinds, behaviors, surface definitions                                  | No definition is written inside engine code                                                                                                                  | K6      |       |
+| B1  | Base system: history view of the log                                                                   | One entity's history, recent events in a scope, and the action behind any effect                                                                             | K7, K8  |       |
+| B2  | Base system: generic entity view                                                                       | A person can create, change and view entities without a domain system                                                                                        | K12, D6 |       |
 
 *Suggestion:* use a minimal nutrition model as the stage 1 test content: a few kinds, entered by hand, no store adapter. It gives the core a real use before any system starts.
 
