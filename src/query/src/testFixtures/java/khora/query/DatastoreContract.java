@@ -2,6 +2,8 @@ package khora.query;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -14,6 +16,7 @@ import khora.events.Assertion;
 import khora.events.Assertion.Literal;
 import khora.events.Assertion.Ref;
 import khora.events.Assertion.Value;
+import khora.events.Basic;
 import khora.events.By;
 import khora.events.Event;
 import khora.events.EventId;
@@ -38,6 +41,8 @@ import org.junit.jupiter.api.Test;
  * queries. A datastore's test extends this and says how to build the datastore over a log that
  * already holds the events.
  *
+ * <p>A datastore that answers only at everything it holds says so with {@link #answersPastFrontiers()}.
+ *
  * <p>The content: two projects, Kitchen (budget 300) and Studio (budget 120), and three tasks, two
  * in Kitchen and one in Studio, Paint done. A third project, Garage, was created and then its creation
  * retracted; its name still stands.
@@ -51,6 +56,14 @@ public abstract class DatastoreContract {
 
     /** A datastore over {@code log}, which already holds the events it should answer from. */
     protected abstract Datastore over(EventLog log);
+
+    /**
+     * Whether the datastore answers at frontiers before everything it holds. One that does not
+     * refuses them, and the tests of past frontiers do not apply to it.
+     */
+    protected boolean answersPastFrontiers() {
+        return true;
+    }
 
     protected EventLog log;
     protected Event first;
@@ -177,6 +190,57 @@ public abstract class DatastoreContract {
     void statementsAboutARetractedThingStillShow() {
         assertEquals(expect(row(ref(garage))), unordered(Query.of(
                 new Filter(names(), new Condition.Compare("name", Op.EQ, text("Garage")))).returning("t")));
+    }
+
+    @Test
+    void aStatementAssertedTwiceIsTwoStatements() {
+        var again = event(1002, List.of(second.id()), Assertion.of(tile, NAME, text("Tile")));
+        log.append(List.of(again));
+        var tileNames = Query.of(new Filter(names(), new Condition.Compare("t", Op.EQ, ref(tile))))
+                .with(Query.Semantics.MULTISET);
+        assertEquals(expect(row(ref(tile), text("Tile")), row(ref(tile), text("Tile"))), unordered(tileNames));
+        log.append(List.of(event(1003, List.of(again.id()), Assertion.retraction(Identity.of(second.id(), 2)))));
+        assertEquals(expect(row(ref(tile), text("Tile"))), unordered(tileNames));
+    }
+
+    @Test
+    void aRetractionIsAStatementToo() {
+        assertEquals(expect(row(ref(garage), text("true"))),
+                unordered(Query.of(Scan.statements("s", Basic.RETRACTED, "v"))));
+    }
+
+    @Test
+    void retractingARetractionDoesNotRestoreItsTarget() {
+        var garageRetraction = Identity.of(second.id(), 0);
+        log.append(List.of(event(1002, List.of(second.id()), Assertion.retraction(garageRetraction))));
+        assertEquals(expect(row(ref(kitchen)), row(ref(studio)), row(ref(tile)), row(ref(paint)), row(ref(desk))),
+                unordered(Query.of(Scan.things("t"))));
+        assertEquals(expect(row(ref(garageRetraction), text("true"))),
+                unordered(Query.of(Scan.statements("s", Basic.RETRACTED, "v"))));
+    }
+
+    @Test
+    void aRetractionOfALaterTupleOfItsOwnEventHolds() {
+        log.append(List.of(event(1002, List.of(second.id()),
+                Assertion.retraction(Identity.local(1)), Assertion.entity(), named(1, "Shed"))));
+        assertEquals(expect(row(ref(kitchen)), row(ref(studio)), row(ref(tile)), row(ref(paint)), row(ref(desk))),
+                unordered(Query.of(Scan.things("t"))));
+    }
+
+    @Test
+    void oneAttributeHoldsValuesOfDifferentKinds() {
+        log.append(List.of(event(1002, List.of(second.id()),
+                Assertion.of(tile, BUDGET, integer(1)), Assertion.of(tile, BUDGET, text("1")))));
+        assertEquals(expect(row(integer(1)), row(text("1"))), unordered(Query.of(new Filter(
+                Scan.statements("t", BUDGET, "b"), new Condition.Compare("t", Op.EQ, ref(tile)))).returning("b")));
+    }
+
+    @Test
+    void stringsOrderByCodePoint() {
+        log.append(List.of(event(1002, List.of(second.id()),
+                Assertion.of(tile, NAME, text("￿")), Assertion.of(tile, NAME, text("😀")))));
+        var top = Query.of(names()).returning("name").orderedBy(Sort.descending("name")).page(2, 0);
+        assertEquals(List.of(row(text("😀")), row(text("￿"))), rows(top));
     }
 
     @Test
@@ -331,11 +395,27 @@ public abstract class DatastoreContract {
         var answer = over(log).answer(Query.of(Scan.things("t")));
         assertEquals(at(second), answer.at());
         assertEquals(List.of("t"), answer.columns());
+        assertEquals(at(second), over(log).answer(Query.of(Scan.things("t")).at(at(second))).at());
+    }
+
+    @Test
+    void anAnswerAtAnEarlierFrontierSaysItsFrontier() {
+        assumeTrue(answersPastFrontiers());
         assertEquals(at(first), over(log).answer(Query.of(Scan.things("t")).at(at(first))).at());
     }
 
     @Test
+    void anEarlierFrontierIsRefusedWithoutPastReads() {
+        assumeFalse(answersPastFrontiers());
+        assertThrows(IllegalArgumentException.class,
+                () -> over(log).answer(Query.of(Scan.things("t")).at(at(first))));
+        assertThrows(IllegalArgumentException.class,
+                () -> over(log).answer(Query.of(Scan.things("t")).at(Frontier.empty())));
+    }
+
+    @Test
     void anEarlierFrontierSeesOldData() {
+        assumeTrue(answersPastFrontiers());
         assertEquals(expect(row(ref(kitchen)), row(ref(studio)), row(ref(garage))),
                 unordered(Query.of(Scan.things("t")).at(at(first))));
         assertEquals(List.of(), rows(Query.of(tasks()).at(Frontier.empty())));
@@ -370,7 +450,8 @@ public abstract class DatastoreContract {
                 .findFirst().orElseThrow();
         var read = Query.from(statement);
         assertEquals(open, read);
-        var things = over(log).answer(read.at(at(second))).rows();
-        assertEquals(expect(row(ref(kitchen)), row(ref(studio)), row(ref(tile)), row(ref(desk))), sorted(things));
+        var things = over(log).answer(read.at(at(saved))).rows();
+        assertEquals(expect(row(ref(kitchen)), row(ref(studio)), row(ref(tile)), row(ref(desk)),
+                row(ref(Identity.of(saved.id(), 0)))), sorted(things));
     }
 }

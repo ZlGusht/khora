@@ -17,6 +17,9 @@ import khora.events.log.EventLog;
  * A datastore that keeps nothing of its own: it works every answer out from the events of a log,
  * as {@link Statements} does. It is the reference other datastores are checked against.
  *
+ * <p>For tests only: it is to be moved to this module's test fixtures, beside
+ * {@code DatastoreContract}. Nothing outside tests uses it.
+ *
  * <p>Provisional: reads every event of the frontier on each answer, and the whole log to find its
  * heads when a query names no frontier.
  */
