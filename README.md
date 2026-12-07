@@ -12,7 +12,7 @@ The four uses from the product requirements, as steps you take and steps khora t
 
 ![Four ways to use khora](docs/visuals/four-ways-to-use-khora.png)
 
-Six sample systems were specified in the earlier design ([`docs/archive/systems/`](docs/archive/systems/)). None is built yet.
+Six sample systems were specified in the earlier design (at the tag `pre-cleanup`, `docs/systems/`). None is built yet.
 
 ![Six sample systems on one khora](docs/visuals/sample-systems.png)
 
@@ -24,11 +24,13 @@ One of them, the furniture workshop, from sync to write-back.
 
 - Open the repository folder in Obsidian as a vault, and turn community plugins on. On a Linux machine without a screen, Obsidian runs headless instead; `claude` sets it up.
 - Run `claude` in the folder. It walks you through the rest of the setup.
-- Read [`docs/archive/khora-kit.md`](docs/archive/khora-kit.md): how calls become decisions, and decisions become documents.
 
 ## Documents
 
 - [`docs/PRD.md`](docs/PRD.md): product requirements (draft).
 - [`docs/visuals/`](docs/visuals/): the images above.
 
-The earlier design, its Decisions and its code are archived: documents in [`docs/archive/`](docs/archive/), vault particulars in `blob/archive/`, and the code at the git tag `pre-cleanup`.
+The earlier design, its Decisions, loop runs and code are kept at the git tag [`pre-cleanup`](https://github.com/ZlGusht/khora/tree/pre-cleanup), not in this tree:
+
+- Browse them as a folder: `git worktree add ../khora-archive pre-cleanup`.
+- Read one file: `git show "pre-cleanup:<path>"`.
