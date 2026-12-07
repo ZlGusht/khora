@@ -5,17 +5,6 @@ plugins {
 
 rootProject.name = "khora"
 
-include(":events")
-project(":events").projectDir = file("src/events")
-
-include(":surfaces")
-project(":surfaces").projectDir = file("src/surfaces")
-
-include(":log-nats")
-project(":log-nats").projectDir = file("src/log-nats")
-
-include(":query")
-project(":query").projectDir = file("src/query")
-
-include(":datastore-neo4j")
-project(":datastore-neo4j").projectDir = file("src/datastore-neo4j")
+// Modules live in src/<module>. Add each as:
+// include(":<module>")
+// project(":<module>").projectDir = file("src/<module>")
