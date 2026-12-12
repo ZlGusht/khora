@@ -24,7 +24,8 @@ One of them, the furniture workshop, from sync to write-back.
 
 This repository holds khora's code and product documents. The khora kit, the Obsidian vault the team designs and plans in, is not in it:
 
-- The kit is a folder synced between team members with Syncthing. This repository is cloned into it as `repo/`, and Syncthing skips `repo/`.
+- The kit is a folder synced between team members with Syncthing.
+- This repository must be cloned into the kit folder as `repo/`: from the kit folder, `git clone https://github.com/ZlGusht/khora repo`. The kit's scripts look for it there, and Syncthing skips `repo/`.
 - Open the kit folder in Obsidian as a vault, and run `claude` there. It walks you through the rest of the setup.
 - The kit's history up to its extraction is in this repository's git history.
 
