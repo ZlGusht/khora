@@ -1,0 +1,438 @@
+/*
+ * Khora visual layer: styles keyed on the ontology.
+ * canvas.js puts data-khora-* attributes on canvas cards and component roots:
+ *   data-khora-type   nearest named type (slug), e.g. loop, letter, decision, conversation, person, organization, task
+ *   data-khora-is     whole is_a chain (slugs, space separated): use [data-khora-is~="loop"]
+ *   data-khora-<prop> properties listed in the type's `expose` (status, kind, type, stage, resolved, …)
+ *   .k-rule-<class>   conditional formats from the type's `rules`
+ *   data-khora-far / data-khora-mid  zoom behaviour; the canvas wrapper has data-khora-zoom = far | mid | near
+ * Theme-aware: only Obsidian's --color-* and --background-* variables.
+ */
+
+/* ---------------------------------------------------------------- type accents */
+.khora-entity { --k-accent: var(--text-faint); --k-tint: transparent; }
+.khora-entity[data-khora-is~="loop"]         { --k-accent: var(--color-green); }
+.khora-entity[data-khora-is~="letter"]       { --k-accent: var(--color-orange); }
+.khora-entity[data-khora-is~="decision"]     { --k-accent: var(--color-purple); }
+.khora-entity[data-khora-is~="conversation"] { --k-accent: var(--color-blue); }
+.khora-entity[data-khora-is~="person"],
+.khora-entity[data-khora-is~="organization"] { --k-accent: var(--color-cyan); }
+.khora-entity[data-khora-is~="task"]         { --k-accent: var(--color-yellow); }
+
+/* canvas cards: accent bar + tint, no heavy border */
+.canvas-node.khora-entity > .canvas-node-container {
+  border-left: 5px solid var(--k-accent);
+  background: linear-gradient(var(--k-tint), var(--k-tint)), var(--background-primary);
+}
+.canvas-node.khora-entity[data-khora-shape="pill"] > .canvas-node-container { border-radius: 28px; border-left-width: 2px; border-color: var(--k-accent); }
+.canvas-node.khora-entity[data-khora-shape="note"] > .canvas-node-container {
+  border-radius: 4px 18px 4px 4px;
+}
+.canvas-node.khora-entity[data-khora-shape="hub"] > .canvas-node-container {
+  border: 2px solid var(--k-accent); border-left-width: 8px; box-shadow: 0 2px 14px rgba(0,0,0,.12);
+}
+
+/* ---------------------------------------------------------------- conditional formats */
+.khora-entity.k-rule-closed     { opacity: .6; }
+.canvas-node.khora-entity.k-rule-closed > .canvas-node-container { border-style: dashed; }
+.khora-entity.k-rule-resolved   { opacity: .55; }
+.khora-entity.k-rule-superseded { opacity: .5; }
+.khora-entity.k-rule-superseded .k-title a { text-decoration: line-through; }
+.khora-entity.k-rule-alert      { --k-accent: var(--color-red); --k-tint: rgba(var(--color-red-rgb), .07); }
+.khora-entity.k-rule-urgent .k-title::after { content: "●"; color: var(--color-red); margin-left: 6px; font-size: .8em; }
+.khora-entity.k-rule-overdue:not([data-khora-status="done"]):not([data-khora-status="dropped"]) {
+  --k-accent: var(--color-red); --k-tint: rgba(var(--color-red-rgb), .07);
+}
+.khora-entity.k-rule-engaged    { --k-tint: rgba(var(--color-cyan-rgb), .08); }
+.khora-entity.k-rule-external   { --k-tint: rgba(var(--color-blue-rgb), .06); }
+
+/* ---------------------------------------------------------------- zoom levels */
+/* far: card contents are unloaded by Obsidian; show the node's own label, scaled to stay readable */
+.k-far-label { display: none; }
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-far="title"] > .k-far-label {
+  display: flex; flex-direction: column; gap: 2px;
+  position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none;
+  transform: scale(min(var(--khora-inv-scale, 1), 2.4)); transform-origin: top left;
+  max-width: 420px; padding: 4px 10px; border-radius: 8px;
+  background: var(--background-primary); border-left: 5px solid var(--k-accent);
+  font-size: 15px; line-height: 1.2; box-shadow: 0 1px 6px rgba(0,0,0,.18);
+}
+.k-far-label span { color: var(--text-muted); font-size: .85em; }
+/* far: cards become colour blocks of their type, so the mix of types reads at a glance */
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity > .canvas-node-container {
+  background: color-mix(in srgb, var(--k-accent) 28%, var(--background-primary));
+}
+/* group labels stay readable when zoomed out; outer groups grow more than nested ones */
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node-group[data-khora-depth="0"] .canvas-group-label {
+  transform: scale(min(var(--khora-inv-scale, 1), 3)); transform-origin: bottom left;
+}
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node-group[data-khora-depth="1"] .canvas-group-label {
+  transform: scale(min(var(--khora-inv-scale, 1), 2.4)); transform-origin: bottom left;
+}
+.canvas-wrapper[data-khora-zoom="mid"] .canvas-node-group[data-khora-depth="0"] .canvas-group-label {
+  transform: scale(1.4); transform-origin: bottom left;
+}
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node-group:not([data-khora-depth="0"]):not([data-khora-depth="1"]) .canvas-group-label { opacity: 0; }
+/* mid: components show only their essentials */
+.canvas-wrapper[data-khora-zoom="mid"] .khora-entity[data-khora-mid="title"] .k-near,
+.canvas-wrapper[data-khora-zoom="far"] .khora-entity .k-near { display: none; }
+
+/* ---------------------------------------------------------------- groups */
+.k-group-badge:empty { display: none; }
+.k-group-badge {
+  margin-left: 6px; padding: 0 7px; border-radius: 9px; font-size: .85em; font-weight: 600;
+  background: var(--background-modifier-hover); color: var(--text-muted);
+}
+.k-group-badge .is-warn { color: var(--color-red); }
+.k-group-badge .is-ok { color: var(--color-green); }
+
+/* ---------------------------------------------------------------- components */
+.khora-component { font-size: var(--font-ui-small); line-height: 1.35; }
+.canvas-node-content .khora-component { margin: -4px 0; }
+.khora-component p { margin: 0; }
+.k-title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-weight: 700; font-size: 1.12em; }
+.k-title a.internal-link { color: var(--text-normal); text-decoration: none; }
+.k-title-extra { font-weight: 500; font-size: .82em; color: var(--text-muted); white-space: nowrap; }
+.k-meta { color: var(--text-muted); font-size: var(--font-ui-smaller); margin: 2px 0 6px; }
+.k-gist { color: var(--text-normal); margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.k-fields { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-size: var(--font-ui-smaller); }
+.k-fields dt { color: var(--text-faint); } .k-fields dd { margin: 0; }
+.k-chip {
+  display: inline-block; padding: 1px 8px; margin: 0 3px 3px 0; border-radius: 10px; font-size: var(--font-ui-smaller);
+  border: 1px solid var(--background-modifier-border); color: var(--text-muted);
+}
+.k-chip.is-on { background: var(--k-accent, var(--interactive-accent)); border-color: transparent; color: var(--background-primary); font-weight: 600; }
+.k-chip.tone-red { border-color: var(--color-red); color: var(--color-red); }
+.k-chip.tone-green { border-color: var(--color-green); color: var(--color-green); }
+.k-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 4px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); }
+.k-stat { text-align: center; } .k-stat b { display: block; font-size: 1.35em; }
+.k-stat span { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.k-stat.is-warn b { color: var(--color-red); }
+.k-track { display: flex; gap: 2px; margin: 6px 0; }
+.k-track span { flex: 1; text-align: center; padding: 2px 0; font-size: 11px; border-radius: 3px; background: var(--background-modifier-hover); color: var(--text-faint); }
+.k-track span.is-done { background: rgba(var(--color-green-rgb), .25); color: var(--text-muted); }
+.k-track span.is-on { background: var(--k-accent, var(--color-green)); color: var(--background-primary); font-weight: 700; }
+.k-bar { height: 6px; border-radius: 3px; background: var(--background-modifier-hover); overflow: hidden; margin: 4px 0; }
+.k-bar i { display: block; height: 100%; background: var(--k-accent, var(--interactive-accent)); }
+.k-bar.tone-red i { background: var(--color-red); } .k-bar.tone-orange i { background: var(--color-orange); }
+.k-spark { color: var(--k-accent, var(--text-muted)); vertical-align: middle; }
+.k-list { margin: 4px 0 0; padding: 0; list-style: none; }
+.k-list li { padding: 2px 0; border-bottom: 1px solid var(--background-modifier-border); font-size: var(--font-ui-smaller); }
+.k-missing { color: var(--text-error); font-size: var(--font-ui-smaller); }
+
+/* ---------------------------------------------------------------- venture model: Beliefs and Concepts */
+/* confidence is a colour channel: deeper = surer; contested is hatched, refuted faded, hunch dashed */
+.khora-entity[data-khora-is~="belief"]                                { --k-accent: var(--text-faint); }
+.khora-entity[data-khora-is~="belief"][data-khora-confidence="plausible"] { --k-accent: color-mix(in srgb, var(--color-blue) 45%, var(--background-primary)); }
+.khora-entity[data-khora-is~="belief"][data-khora-confidence="supported"] { --k-accent: var(--color-blue); }
+.khora-entity[data-khora-is~="belief"][data-khora-confidence="strong"]    { --k-accent: var(--color-green); }
+.khora-entity[data-khora-is~="belief"][data-khora-confidence="contested"] { --k-accent: var(--color-orange); }
+.khora-entity[data-khora-is~="belief"][data-khora-confidence="refuted"]   { --k-accent: var(--text-faint); }
+.canvas-node.khora-entity.k-rule-contested > .canvas-node-container {
+  background: repeating-linear-gradient(135deg, rgba(var(--color-orange-rgb), .09) 0 8px, transparent 8px 16px), var(--background-primary);
+}
+.canvas-node.khora-entity.k-rule-hunch > .canvas-node-container { border-style: dashed; }
+.k-belief-title { font-size: 1em; line-height: 1.25; }
+.k-belief-title a.internal-link { font-weight: 650; }
+.k-balance { display: flex; height: 7px; border-radius: 4px; overflow: hidden; background: var(--background-modifier-hover); margin: 4px 0 3px; }
+.k-balance i { display: block; height: 100%; }
+.k-balance .is-for { background: var(--color-green); }
+.k-balance .is-commit { background: var(--color-purple); }
+.k-balance .is-against { background: var(--color-red); }
+.k-for { color: var(--color-green); } .k-against { color: var(--color-red); } .k-commit { color: var(--color-purple); }
+.k-gap { color: var(--text-faint); font-style: italic; }
+.k-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 2px; vertical-align: middle; background: var(--text-faint); }
+.k-dot[data-c="plausible"] { background: color-mix(in srgb, var(--color-blue) 45%, var(--background-primary)); }
+.k-dot[data-c="supported"] { background: var(--color-blue); }
+.k-dot[data-c="strong"] { background: var(--color-green); }
+.k-dot[data-c="contested"] { background: var(--color-orange); }
+.k-dot[data-c="refuted"] { background: transparent; border: 1px solid var(--text-faint); }
+.k-src { display: flex; justify-content: space-between; gap: 8px; }
+.k-src span:last-child { font-weight: 700; color: var(--text-muted); }
+.khora-entity[data-khora-is~="concept"] { --k-accent: var(--color-pink); }
+.khora-entity[data-khora-is~="concept"][data-khora-tags~="kind/competitor"] { --k-accent: color-mix(in srgb, var(--color-pink) 50%, var(--background-primary)); }
+.canvas-node.khora-entity[data-khora-tags~="kind/market"]:not([data-khora-shape="bubble"]) > .canvas-node-container { border: 2px solid var(--k-accent); border-left-width: 8px; }
+.k-rests li { display: flex; align-items: baseline; gap: 6px; }
+.k-rests li.is-proposed { border-bottom-style: dashed; }
+.k-rests li .k-meta { margin: 0 0 0 auto; white-space: nowrap; }
+/* on a Belief the scale is a position, not progress: no "done" tint below the current level */
+.k-c-belief .k-track span.is-done { background: var(--background-modifier-hover); color: var(--text-faint); }
+
+/* ---------------------------------------------------------------- ontology: types as bubbles, links by meaning */
+.canvas-node.khora-typenode { --k-origin: var(--color-purple); }
+.canvas-node.khora-typenode[data-khora-origin="model"] { --k-origin: var(--color-cyan); }
+.canvas-node.khora-typenode > .canvas-node-container {
+  border-radius: 50%; border: 3px solid var(--k-origin);
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--k-origin) 14%, var(--background-primary)), var(--background-primary) 70%);
+  box-shadow: 0 2px 16px color-mix(in srgb, var(--k-origin) 25%, transparent);
+}
+.canvas-node.khora-typenode .canvas-node-content { container-type: size; overflow: hidden; }
+.canvas-node.khora-typenode .markdown-preview-view { padding: 0 !important; height: 100%; }
+.k-type { height: 100cqh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 14% 12%; gap: 2px; }
+.k-type-name { font-weight: 750; font-size: clamp(14px, 9cqw, 30px); line-height: 1.1; }
+.k-type-name a.internal-link { color: var(--text-normal); text-decoration: none; }
+.k-type-n { color: var(--text-muted); font-size: clamp(11px, 5cqw, 18px); }
+.k-type-n b { color: var(--k-origin); font-size: 1.3em; }
+.k-keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; margin-top: 6px; }
+.k-keys.is-props { margin-top: 3px; }
+.k-key { font-size: 11px; padding: 0 6px; border-radius: 8px; background: color-mix(in srgb, var(--k-origin) 16%, transparent); color: var(--text-normal); }
+.k-keys.is-props .k-key { background: transparent; border: 1px solid var(--background-modifier-border); }
+.k-key b { color: var(--k-origin); }
+.k-key.is-unused { opacity: .45; text-decoration: line-through; }
+@container (max-width: 240px) { .k-type .k-near, .k-type .k-meta { display: none; } }
+/* far zoom: the bubble reads as a solid disc of its origin colour, with the name kept by the far label */
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-typenode > .canvas-node-container { background: color-mix(in srgb, var(--k-origin) 30%, var(--background-primary)); }
+/* edge labels: quieter, so the lines carry the structure */
+.canvas-edges [data-khora-kind] ~ * , .canvas-path-label-wrapper .canvas-path-label { font-size: 13px; }
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-typenode > .k-far-label {
+  display: flex; position: absolute; left: 50%; top: 50%; z-index: 2; pointer-events: none;
+  transform: translate(-50%, -50%) scale(min(var(--khora-inv-scale, 1), 4)); transform-origin: center;
+  padding: 2px 10px; border-radius: 10px; background: var(--background-primary); border: 2px solid var(--k-origin);
+  font-size: 15px; white-space: nowrap; box-shadow: 0 1px 6px rgba(0,0,0,.18);
+}
+
+/* ---------------------------------------------------------------- bubbles: entities as things (shape = "bubble") */
+.canvas-node.khora-entity[data-khora-shape="bubble"] > .canvas-node-container {
+  border-radius: 50%; border: 3px solid var(--k-accent);
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--k-accent) 18%, var(--background-primary)), var(--background-primary) 72%);
+  box-shadow: 0 2px 18px color-mix(in srgb, var(--k-accent) 28%, transparent);
+}
+.canvas-node.khora-entity[data-khora-shape="bubble"][data-khora-tags~="kind/market"] > .canvas-node-container { border-width: 6px; }
+.canvas-node.khora-entity[data-khora-shape="bubble"] .canvas-node-content { container-type: size; overflow: hidden; }
+.canvas-node.khora-entity[data-khora-shape="bubble"] .markdown-preview-view { padding: 0 !important; height: 100%; }
+.canvas-node[data-khora-shape="bubble"] .khora-component {
+  height: 100cqh; margin: 0; padding: 13% 14%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+}
+.canvas-node[data-khora-shape="bubble"] .k-title { flex-direction: column; align-items: center; gap: 0; font-size: clamp(13px, 8.5cqw, 28px); line-height: 1.1; }
+.canvas-node[data-khora-shape="bubble"] .k-gist { -webkit-line-clamp: 2; font-size: .92em; }
+@container (max-width: 300px) { .khora-component .k-near { display: none; } }
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-shape="bubble"] > .canvas-node-container { background: color-mix(in srgb, var(--k-accent) 34%, var(--background-primary)); }
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-shape="bubble"][data-khora-far="title"] > .k-far-label {
+  left: 50%; top: 50%; transform: translate(-50%, -50%) scale(min(var(--khora-inv-scale, 1), 3.2)); transform-origin: center;
+  border-left: none; border: 2px solid var(--k-accent); border-radius: 10px; white-space: nowrap; max-width: none; align-items: center;
+}
+
+/* ---------------------------------------------------------------- evidence classes and the model at a glance */
+.k-cls { display: inline-block; padding: 0 6px; margin-left: 3px; border-radius: 8px; font-size: 11px; background: var(--background-modifier-hover); }
+.k-cls[data-cls="firsthand"] { background: rgba(var(--color-cyan-rgb), .22); color: var(--text-normal); font-weight: 600; }
+.k-cls[data-cls="document"]  { background: rgba(var(--color-yellow-rgb), .22); }
+.k-cls[data-cls="ai"]        { color: var(--text-muted); }
+.k-balance .is-refusal { background: color-mix(in srgb, var(--color-red) 60%, black); }
+.k-mix { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin: 6px 0 2px; background: var(--background-modifier-hover); }
+.k-mix i { display: block; height: 100%; }
+.k-mix i[data-cls="firsthand"] { background: var(--color-cyan); }
+.k-mix i[data-cls="document"]  { background: var(--color-yellow); }
+.k-mix i[data-cls="ai"]        { background: var(--text-faint); }
+.k-bar.tone-teal i { background: var(--color-cyan); }
+.k-confbar { display: flex; height: 26px; border-radius: 6px; overflow: hidden; gap: 2px; margin: 4px 0; }
+.k-confbar i { display: flex; align-items: center; justify-content: center; font-style: normal; font-weight: 700; font-size: 12px; color: var(--background-primary); background: var(--text-faint); }
+.k-confbar i[data-c="plausible"] { background: color-mix(in srgb, var(--color-blue) 45%, var(--background-primary)); color: var(--text-normal); }
+.k-confbar i[data-c="supported"] { background: var(--color-blue); }
+.k-confbar i[data-c="strong"] { background: var(--color-green); }
+.k-confbar i[data-c="contested"] { background: var(--color-orange); }
+.k-weeks rect.is-firsthand { fill: var(--color-cyan); }
+.k-weeks rect.is-ai { fill: var(--text-faint); opacity: .6; }
+.k-rests li > div { width: 100%; }
+.khora-entity[data-khora-is~="concept"][data-khora-tags~="kind/method"],
+.khora-entity[data-khora-is~="concept"][data-khora-tags~="kind/field"] { --k-accent: color-mix(in srgb, var(--color-pink) 55%, var(--color-purple)); }
+.khora-entity[data-khora-is~="concept"][data-khora-tags~="kind/dataset"] { --k-accent: color-mix(in srgb, var(--color-pink) 50%, var(--background-primary)); }
+
+/* ---------------------------------------------------------------- structures: one card, slots per relationship */
+.canvas-node.khora-entity[data-khora-shape="structure"] > .canvas-node-container { border: 2px solid var(--k-accent); border-radius: 14px; box-shadow: 0 3px 18px rgba(0,0,0,.10); }
+.k-struct { display: flex; flex-direction: column; gap: 8px; }
+.k-struct[data-depth="1"], .k-struct[data-depth="2"] {
+  border: 2px solid var(--color-green); border-radius: 12px; padding: 8px 10px; margin-top: 4px;
+  background: color-mix(in srgb, var(--color-green) 5%, var(--background-primary));
+}
+.k-struct[data-status="closed"] { opacity: .6; border-style: dashed; }
+.k-s-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.k-s-name { font-size: 1.5em; font-weight: 750; } .k-s-name a.internal-link { color: var(--text-normal); text-decoration: none; }
+.k-struct[data-depth="1"] .k-s-name { font-size: 1.2em; }
+.k-crumb { color: var(--text-muted); font-size: .9em; }
+.k-slot { border-radius: 10px; padding: 6px 8px; background: var(--background-secondary); }
+.k-slot-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin-bottom: 4px; }
+.k-slot-label b { text-transform: none; letter-spacing: 0; color: var(--text-normal); }
+.k-slot-label b.tone-red { color: var(--color-red); } .k-slot-label b.tone-orange { color: var(--color-orange); } .k-slot-label b.tone-green { color: var(--color-green); }
+.k-s-row { display: flex; gap: 8px; } .k-s-row > .k-slot { flex: 1; min-width: 0; }
+/* laydown: direction up, anti-direction down, waypoints as numbered steps */
+.k-dir { color: var(--color-green); } .k-anti { color: var(--color-red); opacity: .85; }
+.k-steps { margin: 4px 0 0; padding-left: 20px; font-size: var(--font-ui-smaller); columns: 2; column-gap: 18px; }
+/* reservoir: a vessel; liquid level = open deposits against capacity; deposits float in it, newest on top */
+.k-struct[data-depth="1"] .k-vessel, .k-struct[data-depth="2"] .k-vessel { min-height: 26px; }
+.k-vessel { position: relative; min-height: 70px; border: 2px solid var(--background-modifier-border); border-top: none; border-radius: 0 0 12px 12px;
+  padding: 4px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 3px; overflow: hidden; }
+.k-level { position: absolute; left: 0; right: 0; bottom: 0; z-index: 0; background: rgba(var(--color-green-rgb), .16); border-top: 2px solid rgba(var(--color-green-rgb), .5); }
+.k-vessel[data-tone="orange"] .k-level { background: rgba(var(--color-orange-rgb), .18); border-top-color: rgba(var(--color-orange-rgb), .6); }
+.k-vessel[data-tone="red"] .k-level { background: rgba(var(--color-red-rgb), .16); border-top-color: rgba(var(--color-red-rgb), .6); }
+.k-dep { position: relative; z-index: 1; font-size: 11px; padding: 1px 7px; border-radius: 9px; background: var(--background-primary); border-left: 3px solid var(--color-orange); }
+.k-dep[data-t="insight"] { border-left-color: var(--color-blue); } .k-dep[data-t="proposal"] { border-left-color: var(--color-purple); }
+.k-dep[data-t="friction"] { border-left-color: var(--color-red); } .k-dep[data-t="task"] { border-left-color: var(--color-yellow); }
+.k-dep a.internal-link { color: var(--text-normal); text-decoration: none; }
+/* runs: one lane per process, dots in time */
+.k-lane { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+.k-lane > span { width: 42%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-axis { position: relative; flex: 1; height: 14px; border-bottom: 1px solid var(--background-modifier-border); }
+.k-run { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--color-green); border: 2px solid var(--background-primary); }
+/* built here: what this loop made (types, processes) */
+.k-made { display: inline-block; font-size: 11px; margin: 0 3px 3px 0; padding: 1px 7px; border-radius: 4px; border: 1px solid var(--color-purple); }
+.k-made a.internal-link { color: var(--text-normal); text-decoration: none; }
+/* holds: aggregate tiles */
+.k-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.k-tile { background: var(--background-primary); border-radius: 8px; padding: 4px 8px; }
+.k-tile > b { font-size: 1.4em; margin-right: 5px; } .k-tile > span { color: var(--text-muted); font-size: 11px; }
+.k-tile .k-dot { width: 7px; height: 7px; margin-right: 1px; }
+/* decided here: docked along the bottom edge, coloured by kind */
+.k-dock { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 2px -10px -6px; padding: 8px 10px; border-top: 3px solid var(--color-purple);
+  background: color-mix(in srgb, var(--color-purple) 7%, var(--background-primary)); border-radius: 0 0 12px 12px; }
+.k-dock .k-slot-label { margin: 0 6px 0 0; }
+.k-dec { font-size: 11px; padding: 1px 8px; border-radius: 9px; background: var(--background-primary); border: 1px solid color-mix(in srgb, var(--color-purple) 45%, transparent); }
+.k-dec[data-kind="thesis"], .k-dec[data-kind="direction"], .k-dec[data-kind="stage"], .k-dec[data-kind="attention"] { background: var(--color-purple); }
+.k-dec[data-kind="thesis"] a, .k-dec[data-kind="direction"] a, .k-dec[data-kind="stage"] a, .k-dec[data-kind="attention"] a { color: var(--background-primary); }
+.k-dec a.internal-link { text-decoration: none; }
+
+/* ---------------------------------------------------------------- loop in Observe: a working view of the cycle */
+.k-obs-cap { display: flex; gap: 10px; align-items: center; }
+.k-obs-cap .k-stat { background: var(--background-secondary); border-radius: 8px; padding: 2px 10px; }
+.k-obs-cap .k-stat.is-warn b { color: var(--color-red); }
+.k-obs-src { font-size: 11px; color: var(--text-muted); } .k-obs-src.is-warn { color: var(--color-orange); }
+.k-obs-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.k-wp { display: flex; align-items: center; gap: 6px; font-size: var(--font-ui-smaller); padding: 2px 0; border-bottom: 1px dashed var(--background-modifier-border); }
+.k-wp:last-child { border-bottom: none; }
+.k-wp-n { width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; background: var(--background-primary); flex: none; }
+.k-wp-t { flex: 1; min-width: 0; }
+.k-st { flex: none; font-size: 10px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--background-modifier-border); max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-st[data-tone="green"] { background: rgba(var(--color-green-rgb), .18); border-color: rgba(var(--color-green-rgb), .5); }
+.k-st[data-tone="orange"] { background: rgba(var(--color-orange-rgb), .18); border-color: rgba(var(--color-orange-rgb), .5); }
+.k-st[data-tone="red"] { background: rgba(var(--color-red-rgb), .15); border-color: rgba(var(--color-red-rgb), .5); }
+.k-hrow { display: grid; grid-template-columns: 34% 1fr 28px; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+.k-hrow b { color: var(--text-normal); text-align: right; }
+.k-obs-types { margin-top: 6px; font-size: 11px; color: var(--text-muted); }
+.k-meta.is-warn, .k-lane > span.is-warn { color: var(--color-orange); }
+.k-dec[data-status="superseded"] { opacity: .5; text-decoration: line-through; }
+.k-obs-res { display: flex; flex-direction: column; gap: 6px; }
+.k-obs-res > div { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+.k-obs-res i { font-size: 10px; color: var(--text-muted); margin-right: 4px; width: 100%; }
+.k-obs-res > .is-stale .k-dep { opacity: .6; border-left-style: dashed; }
+.k-obs-checks > div { font-size: 11px; margin: 2px 0; }
+.k-obs-ask ol { margin: 0; padding-left: 18px; font-size: var(--font-ui-smaller); }
+
+/* ---------------------------------------------------------------- decision map: lanes by kind, columns by week */
+.k-dmap { --kd-thesis: var(--color-purple); --kd-stage: var(--color-pink); --kd-direction: color-mix(in srgb, var(--color-purple) 70%, var(--color-blue));
+  --kd-attention: var(--color-orange); --kd-rule: var(--color-blue); --kd-operational: var(--text-faint); }
+.k-dmap [data-kind="thesis"] { --kc: var(--kd-thesis); } .k-dmap [data-kind="stage"] { --kc: var(--kd-stage); }
+.k-dmap [data-kind="direction"] { --kc: var(--kd-direction); } .k-dmap [data-kind="attention"] { --kc: var(--kd-attention); }
+.k-dmap [data-kind="rule"] { --kc: var(--kd-rule); } .k-dmap [data-kind="operational"] { --kc: var(--kd-operational); }
+.k-dstate { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.k-dslot { border-radius: 10px; padding: 6px 8px; border: 2px solid var(--kc); background: color-mix(in srgb, var(--kc) 10%, var(--background-primary)); font-size: var(--font-ui-smaller); }
+.k-dslot.is-empty { border-style: dashed; background: transparent; opacity: .8; }
+.k-dslot.is-empty .k-meta { color: var(--color-red); }
+.k-dstmt { margin: 2px 0; font-weight: 600; } .k-dstmt a.internal-link { color: var(--text-normal); text-decoration: none; }
+.k-dgrid { display: grid; gap: 3px; }
+.k-dweek { font-size: 10px; color: var(--text-muted); text-align: center; border-bottom: 1px solid var(--background-modifier-border); }
+.k-dkind { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--kc); font-weight: 700; padding: 6px 4px; border-left: 4px solid var(--kc); display: flex; justify-content: space-between; }
+.k-dkind b { color: var(--text-muted); font-weight: 500; }
+.k-dcell { background: color-mix(in srgb, var(--kc) 6%, var(--background-secondary)); border-radius: 6px; padding: 3px; display: flex; flex-direction: column; gap: 3px; min-height: 28px; }
+.k-dpill { font-size: 11px; line-height: 1.25; padding: 3px 6px; border-radius: 7px; background: var(--background-primary); border-left: 4px solid var(--kc); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.k-dpill a.internal-link { color: var(--text-normal); text-decoration: none; }
+.k-dpill[data-status="superseded"], .k-dpill[data-status="reversed"] { opacity: .5; } .k-dpill[data-status="superseded"] > a { text-decoration: line-through; }
+.k-dpill[data-weak="1"] { box-shadow: 0 0 0 1.5px var(--color-red); }
+.k-dorig { margin-right: 3px; font-size: 10px; opacity: .8; }
+.k-dfound { margin-left: 4px; white-space: nowrap; } .k-dfound .k-dot { width: 7px; height: 7px; margin-right: 1px; }
+.k-dsucc { display: block; font-size: 10px; color: var(--text-muted); } .k-dsucc a.internal-link { color: var(--text-muted); }
+.k-dreview i, .k-dlineage i { display: block; font-size: 10px; color: var(--text-muted); margin-top: 4px; }
+.k-dreview > div, .k-dchain { font-size: var(--font-ui-smaller); margin: 2px 0; }
+.k-dchain .is-old a { opacity: .6; text-decoration: line-through; }
+/* decision map · meaning: territories per area, effectuation strip */
+.k-dterrs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.k-dterr { background: var(--background-primary); border-radius: 10px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--background-modifier-border); }
+.k-dterr.is-empty, .k-deff.is-empty { border-style: dashed; background: transparent; }
+.k-dmix { float: right; display: inline-flex; gap: 2px; margin-top: 2px; } .k-dmix i { width: 8px; height: 8px; border-radius: 2px; background: var(--kc); }
+.k-dmini { padding: 2px 6px; } .k-dmini.is-also { opacity: .55; border-left-style: dashed; }
+.k-dthemes { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+.k-dthemes span { font-size: 10px; padding: 0 6px; border-radius: 8px; background: color-mix(in srgb, var(--color-cyan) 16%, var(--background-primary)); color: var(--text-muted); }
+.k-dground { font-size: 10px; color: var(--text-muted); margin-top: 2px; } .k-dground.is-none { color: var(--color-orange); }
+.k-dconcept { display: inline-block; margin: 1px 2px; padding: 0 7px; border-radius: 9px; border: 1.5px solid var(--color-pink); font-size: 10px; }
+.k-dconcept a.internal-link { color: var(--text-normal); text-decoration: none; }
+.k-deffs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.k-deff { background: var(--background-primary); border-radius: 10px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; border: 1px solid color-mix(in srgb, var(--color-green) 40%, transparent); }
+.k-deff > .k-meta { font-size: 10px; }
+
+/* ---------------------------------------------------------------- file cards dressed by kind
+   A file card (a note on a canvas) whose type declares `badge` and `accent` in [Presentation]
+   shows the kind above its content, with the kind's colour. The note stays editable in place. */
+.canvas-node.khora-entity[data-khora-badge] .canvas-node-container {
+  border-color: var(--k-accent, var(--canvas-color));
+  border-width: 2px;
+  background: color-mix(in srgb, var(--k-accent, transparent) 7%, var(--background-primary));
+}
+.canvas-node.khora-entity[data-khora-badge]::before {
+  content: attr(data-khora-badge);
+  position: absolute; left: 10px; top: 8px; z-index: 2;
+  font-size: 14px; font-weight: 700; letter-spacing: .02em;
+  color: var(--k-accent, var(--text-muted));
+  pointer-events: none;
+}
+.canvas-node.khora-entity[data-khora-badge] .canvas-node-content.markdown-embed { padding-top: 26px; }
+/* The note's inline title already names the card; Obsidian's label above it repeats it. */
+.canvas-node.khora-entity[data-khora-badge] .canvas-node-label { display: none; }
+/* Properties live in the note; on the card they are noise. */
+.canvas-node.khora-entity[data-khora-badge] .markdown-embed .metadata-container,
+.canvas-node.khora-entity[data-khora-badge] .markdown-embed .frontmatter-container,
+.canvas-node.khora-entity[data-khora-badge] .markdown-embed pre.frontmatter { display: none; }
+.canvas-node.khora-entity[data-khora-badge] .markdown-embed h2 { font-size: 1em; margin: .4em 0 .2em; color: var(--text-muted); }
+.canvas-node.khora-entity.k-rule-deprecated { opacity: .45; }
+/* Far zoom (overview): a dressed card becomes a block of its kind's colour with its title large and centred,
+   wrapped inside the card so it never spills onto neighbours. Obsidian unloads the note's text at this zoom. */
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] > .canvas-node-container {
+  background: color-mix(in srgb, var(--k-accent) 24%, var(--background-primary));
+  border-width: calc(2px * min(var(--khora-inv-scale, 1), 5));
+}
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] .canvas-node-content { visibility: hidden; }
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] > .k-far-label {
+  transform: none; inset: 0; width: 100%; height: 100%; max-width: none; box-sizing: border-box;
+  padding: 18% 7% 6%; justify-content: center; align-items: center; text-align: center; overflow: hidden;
+  background: transparent; border: none; box-shadow: none;
+  font-size: calc(14px * min(var(--khora-inv-scale, 1), 4.4)); line-height: 1.12;
+}
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] > .k-far-label span { display: none; }
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge]::before {
+  font-size: calc(12px * min(var(--khora-inv-scale, 1), 3.6)); top: 4%; left: 4%;
+}
+/* Far zoom, second pass: title capped at four lines below the badge; Obsidian's placeholder (the file name
+   it draws while the note is unloaded) hidden, since the title already says it. */
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] .canvas-node-placeholder,
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] .canvas-node-content-blocker { visibility: hidden; }
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] > .k-far-label {
+  padding: 24% 6% 5%; justify-content: flex-start;
+  font-size: calc(12px * min(var(--khora-inv-scale, 1), 4.4));
+}
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] > .k-far-label b {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+}
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge]::before {
+  font-size: calc(10px * min(var(--khora-inv-scale, 1), 4.4)); top: 5%; left: 5%;
+}
+/* Far zoom, third pass: names are short (about 18 characters, see Waypoint v1.0.0), so the title is one line,
+   centred; a longer name is cut with an ellipsis rather than wrapped. */
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] > .k-far-label {
+  padding: 22% 5% 5%; justify-content: center;
+  font-size: calc(12px * min(var(--khora-inv-scale, 1), 3));
+}
+.canvas-wrapper[data-khora-zoom="far"] .canvas-node.khora-entity[data-khora-badge] > .k-far-label b {
+  display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Focus: one selected card brings its neighbours and the lines between them forward; everything else recedes.
+   Set by canvas.js focus() as .khora-focus on the wrapper and .k-focus / .k-near / .k-hot on nodes and edges. */
+.canvas-wrapper.khora-focus .canvas-node { transition: opacity .18s ease, filter .18s ease; }
+.canvas-wrapper.khora-focus .canvas-node:not(.k-focus):not(.k-near):not(.canvas-node-group) { opacity: .18; filter: blur(2px) grayscale(.6); }
+.canvas-wrapper.khora-focus .canvas-node-group:not(.k-focus):not(.k-near) { opacity: .45; }
+.canvas-wrapper.khora-focus .canvas-node.k-focus { box-shadow: 0 0 0 calc(4px * var(--zoom-multiplier, 1)) var(--interactive-accent), 0 0 40px color-mix(in srgb, var(--interactive-accent) 45%, transparent); z-index: 5; }
+.canvas-wrapper.khora-focus .canvas-node.k-near { box-shadow: 0 0 0 calc(2px * var(--zoom-multiplier, 1)) color-mix(in srgb, var(--interactive-accent) 70%, transparent); z-index: 4; }
+.canvas-wrapper.khora-focus .canvas-edges g:not(.k-hot) { opacity: .07; transition: opacity .18s ease; }
+.canvas-wrapper.khora-focus .canvas-edges g.k-hot { opacity: 1; }
+.canvas-wrapper.khora-focus .canvas-edges g.k-hot .canvas-display-path,
+.canvas-wrapper.khora-focus .canvas-display-path.k-hot { stroke-width: calc(7px * var(--zoom-multiplier, 1)) !important; filter: drop-shadow(0 0 6px currentColor); }
+.canvas-wrapper.khora-focus .canvas-path-label-wrapper:not(.k-hot) { opacity: .08; }
+.canvas-wrapper.khora-focus .canvas-path-label-wrapper.k-hot { opacity: 1; z-index: 6; }
+.canvas-wrapper.khora-focus .canvas-path-label-wrapper.k-hot .canvas-path-label { font-weight: 600; border: 1px solid var(--interactive-accent); }

@@ -43215,6 +43215,17 @@ var KhoraPlugin = class extends import_obsidian3.Plugin {
     dirsFor("dataview");
     dirsFor("semantic");
     dirsFor("lens-snapshot");
+    // Visual layer (canvas.js, readable source next to this bundle)
+    try {
+      const base = this.app.vault.adapter.getBasePath();
+      const extPath = require("path").join(base, this.manifest.dir, "canvas.js");
+      const req = window.require || require;
+      if (req.cache && req.resolve) delete req.cache[req.resolve(extPath)];
+      this.canvasExt = req(extPath).load(this, require("obsidian"));
+    } catch (e) {
+      console.error("[khora] canvas extension failed to load", e);
+      try { require("fs").writeFileSync(require("path").join(this.app.vault.adapter.getBasePath(), this.manifest.dir, "canvas-error.log"), String(e && e.stack || e)); } catch (_) {}
+    }
     this.addCommand({
       id: "dataview-query",
       name: "Khora: process pending Dataview queries",

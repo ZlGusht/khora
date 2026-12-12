@@ -15,7 +15,7 @@ properties__author: agent:claude-opus-5-5
 Description = """
 Something the team committed to: a choice, a rule, a direction, or a declaration of state.
 
-A particular is_a [[Decision v1.0.0]], named by the decision itself as a short statement (e.g. `Investor conversations start before the MVP`). Decisions are never edited to reflect a change of mind. A new Decision is written that `supersedes` the old one, and the old one's status becomes superseded or reversed. The history of the venture's thinking is therefore the supersedes chain.
+A particular is_a [[Decision v1.0.0]], named by the decision in a few words, about 18 characters at most, so the name fits one line on a canvas card (e.g. `Events as the unit`). The full statement goes in its Statement. Decisions are never edited to reflect a change of mind. A new Decision is written that `supersedes` the old one, and the old one's status becomes superseded or reversed. The history of the venture's thinking is therefore the supersedes chain.
 
 The kind property is what lets the venture's declared state be read off the graph: the current thesis, effectuation stage, direction and attention are simply the newest active Decisions of those kinds. They are set deliberately, usually in a Weekly Loop Laydown or a meta review.
 """
@@ -36,4 +36,12 @@ kind = { type="text", description="thesis = what we believe about the world or m
 [Data]
 Statement = { type="text", description="The decision in one or two sentences." }
 Rationale = { type="text", description="Why, including the alternatives and any disagreement.", optional=true }
+
+[Presentation]
+badge = "⚖ Decision"
+accent = "#e6a700"
+size = [400, 220]
+expose = ["properties__kind", "properties__status"]
+rules = [ { when = "properties__status != active", class = "deprecated" } ]
+zoom = { far = "title", mid = "card" }
 ```

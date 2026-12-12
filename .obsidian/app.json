@@ -1,5 +1,6 @@
 {
   "userIgnoreFilters": [
     "src/"
-  ]
+  ],
+  "alwaysUpdateLinks": true
 }

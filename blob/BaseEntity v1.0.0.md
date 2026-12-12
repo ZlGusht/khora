@@ -36,5 +36,20 @@ author = { type="text", description="Who wrote this entity. A human writes their
   # Free-form accumulator for unstructured/temporal information - description fragments, agent notes, exploration. Not a property bag for runtime flags. Use `scratch__<key>` frontmatter keys. No schema enforced.
   
 [Data]
-# Properties that contain characteristic information and descriptions about the entity in different data formats, like rich text, images, files, etc. Examples include process instructions, notes, code, documents, etc. Used for semantic navigation and higher system functions. 
+# Properties that contain characteristic information and descriptions about the entity in different data formats, like rich text, images, files, etc. Examples include process instructions, notes, code, documents, etc. Used for semantic navigation and higher system functions.
+
+[Presentation]
+# Visual layer: how instances look on canvases and in notes. Read by the khora plugin (canvas.js), never by data operations.
+# Inherited along is_a: nearer types override keys; `rules` accumulate; `place` and `zoom` merge per key.
+# component = dashboards/components/<name>.js · lens = fields on the generic card · expose = properties CSS can key on
+# badge = the kind shown on a card · accent = the colour of that kind
+# rules = conditional formats (when = "key == v" | "key != v" | "key" | "key < today") · zoom.far = hidden | title, zoom.mid = title | card
+# place = where an instance sits around the entity a relationship points to (left | right | top | bottom | below)
+component = "entity"
+lens = []
+gist = "first-paragraph"
+size = [360, 180]
+expose = ["identity__type", "properties__status"]
+zoom = { far = "hidden", mid = "card" }
+place = { in_context_of = "bottom" }
 ```
