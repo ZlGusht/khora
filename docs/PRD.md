@@ -132,6 +132,7 @@ This project has been in the making for some time but now it has real user and u
 
 **Expected Outcome:** System is modeled, developed and operated inside the khora.
 **Edge Cases:** System is not discoverable or not scoped correctly. System has side effects
+
 --- 
 
 ## Product Requirements
@@ -174,7 +175,7 @@ This project has been in the making for some time but now it has real user and u
    - **Description:** Data is available externally for computational runs.
    - **User Story:** As a user, I want to functional access to entities so that I can run my own computational procedures.
    - **Acceptance Criteria:**
-     - [ ] Data is exosed functionally.
+     - [ ] Data is exposed functionally.
 
 6. **Modeling**
    - **Description:** Fundamental structural ontologies.
