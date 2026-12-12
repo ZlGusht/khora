@@ -1,14 +1,7 @@
-.obsidian/workspace*.json
-.smart-env/
-dashboards/stale.md
 __pycache__/
-.superpowers/
 # Transcripts never belong in this public repository; they live outside it.
 transcripts/
 *.transcript.md
-
-# Ignore Smart Environment folder
-.smart-env
 
 # Java build output
 .gradle/

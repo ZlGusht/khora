@@ -22,17 +22,20 @@ One of them, the furniture workshop, from sync to write-back.
 
 ## Working in this repository
 
-- Open the repository folder in Obsidian as a vault, and turn community plugins on. On a Linux machine without a screen, Obsidian runs headless instead; `claude` sets it up.
-- Run `claude` in the folder. It walks you through the rest of the setup.
-- Read [`docs/khora-kit.md`](docs/khora-kit.md): how calls become decisions, and decisions become documents.
+This repository holds khora's code and product documents. The khora kit, the Obsidian vault the team designs and plans in, is not in it:
+
+- The kit is a folder synced between team members with Syncthing.
+- This repository must be cloned into the kit folder as `repo/`: from the kit folder, `git clone https://github.com/ZlGusht/khora repo`. The kit's scripts look for it there, and Syncthing skips `repo/`.
+- Open the kit folder in Obsidian as a vault, and run `claude` there. It walks you through the rest of the setup.
+- The kit's history up to its extraction is in this repository's git history.
 
 ## Documents
 
 - [`docs/PRD.md`](docs/PRD.md): product requirements (draft).
-- [`docs/khora-kit.md`](docs/khora-kit.md): the kit this repository runs as.
 - [`docs/visuals/`](docs/visuals/): the images above.
+- [`src/README.md`](src/README.md): how the code is built.
 
 The earlier design, its Decisions, loop runs and code are kept at the git tag [`pre-cleanup`](https://github.com/ZlGusht/khora/tree/pre-cleanup), not in this tree:
 
-- Browse them as a folder: `git worktree add ../khora-archive pre-cleanup`.
+- Browse them as a folder outside the kit: `git worktree add <folder> pre-cleanup`.
 - Read one file: `git show "pre-cleanup:<path>"`.
