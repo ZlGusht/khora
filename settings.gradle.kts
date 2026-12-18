@@ -14,3 +14,6 @@ project(":event").projectDir = file("src/event")
 
 include(":engine")
 project(":engine").projectDir = file("src/engine")
+
+include(":log-file")
+project(":log-file").projectDir = file("src/log-file")
