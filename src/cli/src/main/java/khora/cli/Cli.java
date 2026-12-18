@@ -146,9 +146,6 @@ public final class Cli {
         if (json) {
             args = new ArrayList<>(args);
             args.remove("--json");
-            if (args.contains("--json")) {
-                throw new UserError("--json given twice");
-            }
         }
         Map<String, String> flags =
                 flags(args, Set.of("--kind", "--time-attr", "--from", "--to", "--related-to", "--via", "--at-least"));
