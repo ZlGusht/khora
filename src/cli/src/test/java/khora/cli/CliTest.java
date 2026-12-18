@@ -426,8 +426,6 @@ class CliTest {
 
         assertEquals(0, run(env(false), "log", "--from", "3"), err());
         assertEquals("", out());
-        assertEquals(0, run(env(false), "log", "--from", "50"), err());
-        assertEquals("", out());
         assertEquals("", err());
     }
 

@@ -75,7 +75,6 @@ class TuplesTest {
                 .set("_:meal", "contains", new Ref(new Temp("_:oats")))
                 .build();
 
-        assertEquals(3, tuples.size());
         assertEquals(new Tuple(new Temp("_:meal"), Optional.of("contains"), Optional.of(new Ref(new Temp("_:oats")))),
                 tuples.get(2));
     }

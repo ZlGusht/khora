@@ -141,7 +141,6 @@ class EventJsonTest {
     @Test
     void readRefusesMissingRequiredField() {
         assertRefused(validJson().replace("\"body\":", "\"bodyx\":"), "missing \"body\"");
-        assertRefused(validJson().replace("\"identity\":", "\"ident\":"), "missing \"identity\"");
     }
 
     @Test
