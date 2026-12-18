@@ -28,7 +28,7 @@ Commands:
 - `assert '<json>'`: an array of `[identity]` (creates a new thing) or `[identity, attribute, value]`; identities and ref targets are new things named `_:…` (stored ids are refused for now); a value is `{"text": …}`, `{"number": …}`, `{"instant": "ISO-8601"}` or `{"ref": "_:x"}`. Prints `<event id> <position>`.
 - `query --kind K [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N]`: dates are days in the local time zone, `--to` exclusive. Prints the result as JSON.
 - `query --related-to <id> --via <attribute> [--at-least N]`
-- `log [--from N]`: prints the events from position N (default 1), one JSON line each.
+- `log [--from N]`: prints the events from position N (default 1), one line each: `<position> <event JSON>`. It reads the file only, not the graph.
 
 Environment:
 

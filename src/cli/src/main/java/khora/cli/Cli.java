@@ -28,8 +28,9 @@ import khora.sdk.Khora;
 import khora.sdk.Receipt;
 
 /**
- * The command line: {@code assert}, {@code query} and {@code log}. Each run opens the file log,
- * catches a fresh graph up from position 1, registers the SDK after it, and acts.
+ * The command line: {@code assert}, {@code query} and {@code log}. {@code assert} and {@code query}
+ * open the file log, catch a fresh graph up from position 1, register the SDK after it, and act;
+ * {@code log} only reads the file.
  *
  * <p>Exit codes: 0 success; 2 a user error (missing environment, bad input, refused tuples, unknown
  * stored ids, a log path that cannot be opened, the graph behind {@code --at-least}); 1 a broken log
@@ -47,9 +48,6 @@ public final class Cli {
             environment: KHORA_ACTOR (for assert and query), KHORA_ON_BEHALF_OF, KHORA_LOG""";
 
     private static final Actor GRAPH = new Actor("khora:graph", Optional.empty());
-
-    /** The SDK's actor when a run needs none: {@code log} emits nothing. */
-    private static final Actor NOBODY = new Actor("khora:cli", Optional.empty());
 
     /** A mistake in what the user gave; exit code 2. */
     private static final class UserError extends RuntimeException {
@@ -132,21 +130,16 @@ public final class Cli {
         if (from < 1) {
             throw new UserError("--from must be 1 or more");
         }
-        FileEventLog log = openLog();
-        open(log, NOBODY);
-        for (LoggedEvent e : log.readFrom(from)) {
-            out.println(EventJson.write(e.event()));
+        // The file only: no graph, no engine; log works on a log whose asserts the graph would skip.
+        for (LoggedEvent e : openLog().readFrom(from)) {
+            out.println(e.position() + " " + EventJson.write(e.event()));
         }
     }
 
     // ---- the run's surfaces ----
 
     private Khora open(Actor actor) {
-        return open(openLog(), actor);
-    }
-
-    private Khora open(FileEventLog log, Actor actor) {
-        Engine engine = new Engine(log, clock);
+        Engine engine = new Engine(openLog(), clock);
         engine.register(new GraphSurface(new Graph(), engine, GRAPH), 1);
         Khora khora = new Khora(engine, actor, clock);
         engine.register(khora, engine.lastPosition() + 1);

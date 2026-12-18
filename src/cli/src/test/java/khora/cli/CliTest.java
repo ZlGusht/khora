@@ -99,7 +99,23 @@ class CliTest {
 
         String[] lines = out().strip().split("\n");
         assertEquals(1, lines.length, out());
-        assertTrue(lines[0].startsWith("{"), lines[0]);
+        assertTrue(lines[0].startsWith("2 {"), lines[0]);
+    }
+
+    @Test
+    void logPrintsEachEventWithItsPosition() throws IOException {
+        assertEquals(0, run(env(true), "assert", NOTE));
+        assertEquals(0, run(env(true), "query", "--kind", "Note"));
+        long size = Files.size(log());
+
+        assertEquals(0, run(env(false), "log"));
+
+        String[] lines = out().strip().split("\n");
+        assertEquals(3, lines.length, out());
+        for (int i = 0; i < lines.length; i++) {
+            assertTrue(lines[i].startsWith((i + 1) + " {\""), lines[i]);
+        }
+        assertEquals(size, Files.size(log()));
     }
 
     @Test
