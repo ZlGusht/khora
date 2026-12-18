@@ -375,6 +375,83 @@ class CliTest {
                 err().strip());
     }
 
+    // ---- edge cases ----
+
+    @Test
+    void queryRelatedToViaContainsReturnsTheOats() throws IOException {
+        assertEquals(0, run(env(true), "assert", OATMEAL), err());
+        String event = out().strip().split(" ")[0];
+
+        assertEquals(0, run(env(true), "query", "--related-to", event + "/0", "--via", "contains", "--json"), err());
+
+        com.fasterxml.jackson.databind.JsonNode things = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(out()).get("things");
+        assertEquals(1, things.size(), out());
+        assertEquals(event + "/5", things.get(0).get("id").asText(), out());
+        assertEquals("Oats", things.get(0).get("attributes").get("label").get(0).get("text").asText(), out());
+
+        assertEquals(0, run(env(true), "query", "--related-to", event + "/0", "--via", "contains"), err());
+        assertTrue(out().startsWith(event + "/5  Product"), out());
+    }
+
+    @Test
+    void badQueryArgumentsExitTwoNameTheProblemAndLogNothing() throws IOException {
+        Map<String, List<String>> cases = Map.of(
+                "--from must be a date YYYY-MM-DD: 2026-13-01",
+                List.of("query", "--kind", "Meal", "--time-attr", "eaten_at", "--from", "2026-13-01"),
+                "--kind needs a value",
+                List.of("query", "--kind"),
+                "--at-least must be a whole number: abc",
+                List.of("query", "--kind", "Note", "--at-least", "abc"));
+
+        for (Map.Entry<String, List<String>> c : cases.entrySet()) {
+            assertEquals(2, run(env(true), c.getValue().toArray(String[]::new)), c.getValue().toString());
+            assertTrue(err().contains("khora: " + c.getKey()), err());
+            assertEquals("", out());
+            assertTrue(!Files.exists(log()) || Files.size(log()) == 0, c.getValue().toString());
+        }
+    }
+
+    @Test
+    void anEmptyLogPrintsNothingAndQueriesFindNothing() throws IOException {
+        assertEquals(0, run(env(false), "log"), err());
+        assertEquals("", out());
+        assertEquals("", err());
+
+        assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
+        assertEquals("{\"things\":[]}", out().strip());
+
+        // The query above logged its read and answer; a fresh empty log answers in text.
+        Files.delete(log());
+        assertEquals(0, run(env(true), "query", "--kind", "Note"), err());
+        assertEquals("nothing found", out().strip());
+    }
+
+    @Test
+    void logFromPastTheEndPrintsNothing() {
+        assertEquals(0, run(env(true), "assert", NOTE));
+        assertEquals(0, run(env(true), "assert", NOTE));
+
+        assertEquals(0, run(env(false), "log", "--from", "3"), err());
+        assertEquals("", out());
+        assertEquals(0, run(env(false), "log", "--from", "50"), err());
+        assertEquals("", out());
+        assertEquals("", err());
+    }
+
+    @Test
+    void theOatmealIsNotInTheNextDay() throws IOException {
+        assertEquals(0, run(env(true), "assert", OATMEAL), err());
+
+        assertEquals(0, run(env(true), "query", "--kind", "Meal", "--time-attr", "eaten_at",
+                "--from", "2026-12-15", "--to", "2026-12-16", "--json"), err());
+        assertEquals(0, things(out()), out());
+
+        assertEquals(0, run(env(true), "query", "--kind", "Meal", "--time-attr", "eaten_at",
+                "--from", "2026-12-14", "--to", "2026-12-15", "--json"), err());
+        assertEquals(1, things(out()), out());
+    }
+
     /** The number of things in a printed query result. */
     private static int things(String result) throws IOException {
         return new com.fasterxml.jackson.databind.ObjectMapper().readTree(result).get("things").size();
