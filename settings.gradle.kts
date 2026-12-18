@@ -8,3 +8,6 @@ rootProject.name = "khora"
 // Modules live in src/<module>. Add each as:
 // include(":<module>")
 // project(":<module>").projectDir = file("src/<module>")
+
+include(":event")
+project(":event").projectDir = file("src/event")
