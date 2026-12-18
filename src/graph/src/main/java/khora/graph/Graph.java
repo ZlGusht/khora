@@ -53,7 +53,7 @@ public final class Graph {
 
     /**
      * Adds the assert's things and statements, and applies its retractions. Checks the whole assert
-     * before changing anything.
+     * before changing anything, so a refused assert leaves the graph as it was: it has no effect.
      *
      * @throws IllegalArgumentException if the event is not an assert, or a tuple names an unknown
      *     temp name, thing or statement, or has only one of attribute and value

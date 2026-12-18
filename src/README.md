@@ -38,7 +38,9 @@ Environment:
 | `KHORA_ON_BEHALF_OF` | optional: whom the actor acts for |
 | `KHORA_LOG` | the log file; default `~/.khora/events.jsonl` |
 
-Exit codes: 0 success, 2 a user error (missing `KHORA_ACTOR`, bad input, refused tuples, log behind `--at-least`), 1 a broken log (a malformed line, or an event the graph refuses).
+Exit codes: 0 success, 2 a user error (missing `KHORA_ACTOR`, bad input, refused tuples, a `KHORA_LOG` that cannot be opened, log behind `--at-least`), 1 a broken log (a malformed line, or the file failing to read or write).
+
+An assert the graph cannot apply (for example a `retracted` naming no stored statement) stays in the log, but the graph skips it whole, every time it reads the log; it does not break later commands.
 
 Java 25 everywhere: the code is compiled and tested with Java 25, and the Gradle daemon runs on Java 25. Gradle downloads JDK 25 by itself when the machine has none.
 

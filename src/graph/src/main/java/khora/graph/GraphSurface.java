@@ -1,5 +1,8 @@
 package khora.graph;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import khora.engine.Delivery;
 import khora.engine.Engine;
@@ -16,12 +19,18 @@ import khora.event.EventId;
 /**
  * The graph on the bus: applies every assert, live or caught up, and answers live reads. A read
  * replayed on catch-up was answered when it happened, so it gets no new answer. Answers are ignored.
+ *
+ * <p>An assert the graph cannot apply (an unknown temp name, thing or statement, half a statement)
+ * is logged all the same: the log refuses only malformed events, and meaning is the graph's concern.
+ * The graph skips such an assert whole, as if it had no effect, and records it in {@link #refused}.
+ * Replay skips the same asserts every time.
  */
 public final class GraphSurface implements Surface {
 
     private final Graph g;
     private final Engine engine;
     private final Actor self;
+    private final Map<EventId, String> refused = new LinkedHashMap<>();
 
     public GraphSurface(Graph g, Engine engine, Actor self) {
         this.g = g;
@@ -33,7 +42,14 @@ public final class GraphSurface implements Surface {
     public void receive(LoggedEvent e, Delivery d) {
         Event event = e.event();
         switch (event.body().action()) {
-            case Assert a -> g.apply(event);
+            case Assert a -> {
+                try {
+                    g.apply(event);
+                } catch (IllegalArgumentException refusal) {
+                    // apply checks the whole assert before changing anything, so the graph is untouched.
+                    refused.put(event.id(), refusal.getMessage());
+                }
+            }
             case Read r -> {
                 if (d == Delivery.LIVE) {
                     engine.emit(this, new Event(
@@ -46,5 +62,10 @@ public final class GraphSurface implements Surface {
             }
             case Answer a -> {}
         }
+    }
+
+    /** The asserts this surface skipped, in log order: event id to why the graph refused it. Read-only. */
+    public Map<EventId, String> refused() {
+        return Collections.unmodifiableMap(refused);
     }
 }

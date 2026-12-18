@@ -154,14 +154,45 @@ class CliTest {
     }
 
     @Test
-    void logTheGraphRefusesExitsOne() throws IOException {
+    void anEventTheGraphRefusesDoesNotBreakTheLog() throws IOException {
         Event bad = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
                 new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
                         new Temp("_:m"), Optional.of("contains"), Optional.of(new Ref(new Id("bogus/0"))))))));
         Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(bad) + "}\n");
 
-        assertEquals(1, run(env(true), "query", "--kind", "Note"));
-        assertTrue(err().contains("bogus/0") || err().contains("_:m"), err());
+        assertEquals(0, run(env(true), "assert", NOTE), err());
+        assertEquals(0, run(env(true), "query", "--kind", "Note"), err());
+        assertTrue(out().contains("\"things\""), out());
+        assertEquals(0, run(env(false), "log"), err());
+    }
+
+    @Test
+    void retractedOnANewThingLeavesTheLogUsable() throws IOException {
+        int code = run(env(true), "assert", "[[\"_:n\"],[\"_:n\",\"retracted\",{\"text\":\"true\"}]]");
+        assertTrue(code != 1, "code " + code + ": " + err());
+
+        assertEquals(0, run(env(true), "assert", NOTE), err());
+        assertEquals(0, run(env(true), "query", "--kind", "Note"), err());
+        assertEquals(1, things(out()), out());
+        assertEquals(0, run(env(false), "log"), err());
+    }
+
+    @Test
+    void anUnusableLogPathIsAUserError() throws IOException {
+        Map<String, String> env = env(true);
+        env.put("KHORA_LOG", dir.toString());
+        assertEquals(2, run(env, "log"), err());
+        assertEquals(2, run(env, "assert", NOTE), err());
+
+        Path file = dir.resolve("plain");
+        Files.writeString(file, "x");
+        env.put("KHORA_LOG", file.resolve("events.jsonl").toString());
+        assertEquals(2, run(env, "query", "--kind", "Note"), err());
         assertFalse(err().contains("\tat "), err());
+    }
+
+    /** The number of things in a printed query result. */
+    private static int things(String result) throws IOException {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(result).get("things").size();
     }
 }

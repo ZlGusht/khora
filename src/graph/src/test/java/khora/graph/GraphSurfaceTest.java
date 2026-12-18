@@ -2,6 +2,8 @@ package khora.graph;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -18,7 +20,12 @@ import khora.event.Actor;
 import khora.event.Emitted;
 import khora.event.Event;
 import khora.event.EventId;
+import khora.event.Identity.Id;
+import khora.event.Identity.Temp;
 import khora.event.Query.ByKind;
+import khora.event.Tuple;
+import khora.event.Value.Ref;
+import khora.event.Value.Text;
 import org.junit.jupiter.api.Test;
 
 class GraphSurfaceTest {
@@ -78,6 +85,68 @@ class GraphSurfaceTest {
 
         assertEquals(before, log.lastPosition());
         assertEquals(1, answers(log).size());
+    }
+
+    /** An assert the graph refuses: a ref to a thing no assert created. */
+    private static Event poisoned() {
+        return GraphTest.assertOf(List.of(
+                GraphTest.create("_:m"),
+                GraphTest.tuple("_:m", "contains", new Ref(new Id("bogus/0")))));
+    }
+
+    /** An assert the graph refuses: {@code retracted} on a temp name (the CLI case in the final review). */
+    private static Event retractedOnTemp() {
+        return GraphTest.assertOf(List.of(
+                GraphTest.create("_:n"),
+                new Tuple(new Temp("_:n"), Optional.of("retracted"), Optional.of(new Text("true")))));
+    }
+
+    private static ByKind kind(String k) {
+        return new ByKind(k, Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    @Test
+    void refusedLiveAssertIsSkippedAndRecorded() {
+        ListLog log = new ListLog();
+        Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        Graph graph = new Graph();
+        GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
+        engine.register(surface, 1);
+
+        Event bad = poisoned();
+        Event alsoBad = retractedOnTemp();
+        engine.emit((e, d) -> {}, bad);
+        engine.emit((e, d) -> {}, alsoBad);
+        engine.emit((e, d) -> {}, GraphTest.oatmeal());
+
+        assertEquals(List.of(bad.id(), alsoBad.id()), List.copyOf(surface.refused().keySet()));
+        assertTrue(surface.refused().get(bad.id()).contains("bogus/0"), surface.refused().toString());
+        assertEquals(1, graph.query(kind("Meal")).things().size());
+        assertTrue(graph.query(kind("Note")).things().isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> surface.refused().clear());
+    }
+
+    @Test
+    void refusedAssertIsSkippedOnCatchUpEveryTime() {
+        ListLog log = new ListLog();
+        Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        Event bad = poisoned();
+        Event alsoBad = retractedOnTemp();
+        engine.emit((e, d) -> {}, bad);
+        engine.emit((e, d) -> {}, GraphTest.oatmeal());
+        engine.emit((e, d) -> {}, alsoBad);
+
+        for (int run = 0; run < 2; run++) {
+            Graph graph = new Graph();
+            GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
+            engine.register(surface, 1);
+
+            assertEquals(List.of(bad.id(), alsoBad.id()), List.copyOf(surface.refused().keySet()));
+            assertEquals(1 + run, graph.query(kind("Meal")).things().size());
+
+            engine.emit((e, d) -> {}, GraphTest.oatmeal());
+            assertEquals(2 + run, graph.query(kind("Meal")).things().size());
+        }
     }
 
     private static List<Event> answers(ListLog log) {

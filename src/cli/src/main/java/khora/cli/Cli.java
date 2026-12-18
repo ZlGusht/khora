@@ -2,6 +2,7 @@ package khora.cli;
 
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -30,8 +31,10 @@ import khora.sdk.Receipt;
  * The command line: {@code assert}, {@code query} and {@code log}. Each run opens the file log,
  * catches a fresh graph up from position 1, registers the SDK after it, and acts.
  *
- * <p>Exit codes: 0 success; 2 a user error (missing environment, bad input, refused tuples, log
- * behind {@code --at-least}); 1 a broken log (a malformed line, or an event the graph refuses).
+ * <p>Exit codes: 0 success; 2 a user error (missing environment, bad input, refused tuples, unknown
+ * stored ids, a log path that cannot be opened, the graph behind {@code --at-least}); 1 a broken log
+ * (a malformed line, or the log file failing to read or write). An assert the graph refuses is
+ * skipped, not an error.
  */
 public final class Cli {
 
@@ -88,10 +91,6 @@ public final class Cli {
         } catch (LogFormatException | UncheckedIOException e) {
             err.println("khora: broken log " + logPath() + ": " + e.getMessage());
             return 1;
-        } catch (IllegalArgumentException e) {
-            // User input is checked before it reaches the log, so this is the graph refusing a logged event.
-            err.println("khora: broken log " + logPath() + ": the graph refuses a logged event: " + e.getMessage());
-            return 1;
         }
     }
 
@@ -133,7 +132,7 @@ public final class Cli {
         if (from < 1) {
             throw new UserError("--from must be 1 or more");
         }
-        FileEventLog log = new FileEventLog(logPath());
+        FileEventLog log = openLog();
         open(log, NOBODY);
         for (LoggedEvent e : log.readFrom(from)) {
             out.println(EventJson.write(e.event()));
@@ -143,7 +142,7 @@ public final class Cli {
     // ---- the run's surfaces ----
 
     private Khora open(Actor actor) {
-        return open(new FileEventLog(logPath()), actor);
+        return open(openLog(), actor);
     }
 
     private Khora open(FileEventLog log, Actor actor) {
@@ -152,6 +151,21 @@ public final class Cli {
         Khora khora = new Khora(engine, actor, clock);
         engine.register(khora, engine.lastPosition() + 1);
         return khora;
+    }
+
+    /** The file log at {@code KHORA_LOG}; a path that is not usable as a log file is a user error. */
+    private FileEventLog openLog() {
+        Path path;
+        try {
+            path = logPath();
+        } catch (InvalidPathException e) {
+            throw new UserError("KHORA_LOG is not a usable path: " + e.getMessage());
+        }
+        try {
+            return new FileEventLog(path);
+        } catch (UncheckedIOException e) {
+            throw new UserError("KHORA_LOG " + path + " cannot be opened as a log file: " + e.getCause().getMessage());
+        }
     }
 
     // ---- environment ----
