@@ -161,7 +161,7 @@ public final class Graph {
         Set<String> ids = new LinkedHashSet<>();
         if (things.containsKey(q.thingId())) {
             for (Value v : live(q.thingId(), q.attribute())) {
-                if (v instanceof Ref(Id(String target)) && things.containsKey(target)) {
+                if (v instanceof Ref(Id(String target))) {
                     ids.add(target);
                 }
             }
@@ -189,7 +189,7 @@ public final class Graph {
         Map<String, Thing> expanded = new LinkedHashMap<>();
         for (Statement s : liveStatements(id)) {
             attributes.computeIfAbsent(s.attribute(), a -> new ArrayList<>()).add(s.value());
-            if (expand && s.value() instanceof Ref(Id(String target)) && things.containsKey(target)) {
+            if (expand && s.value() instanceof Ref(Id(String target))) {
                 expanded.computeIfAbsent(target, t -> thing(t, false));
             }
         }
