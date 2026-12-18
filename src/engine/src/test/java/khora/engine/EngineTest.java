@@ -125,6 +125,45 @@ class EngineTest {
         assertEquals(1, engine.lastPosition());
     }
 
+    @Test
+    void nestedEmitReachesLaterSurfacesInLogOrder() {
+        Recorder a = new Recorder();
+        Recorder c = new Recorder();
+        engine.register(a, 1);
+        engine.register(new Answerer(), 1);
+        engine.register(c, 1);
+
+        engine.emit(a, read(Optional.empty()));
+
+        List<LoggedEvent> all = log.readFrom(1);
+        assertEquals(List.of(new Got(all.get(0), Delivery.LIVE), new Got(all.get(1), Delivery.LIVE)), c.got);
+    }
+
+    @Test
+    void eventsEmittedDuringCatchUpReachTheNewSurface() {
+        Recorder other = new Recorder();
+        engine.register(new Answerer(), 1);
+        engine.emit(other, answer(EventId.next()));
+        List<Got> got = new ArrayList<>();
+        Surface s = new Surface() {
+            @Override
+            public void receive(LoggedEvent e, Delivery d) {
+                got.add(new Got(e, d));
+                if (d == Delivery.CATCH_UP) {
+                    engine.emit(this, read(Optional.empty()));
+                }
+            }
+        };
+
+        engine.register(s, 1);
+
+        List<LoggedEvent> all = log.readFrom(1);
+        assertEquals(3, all.size());
+        assertInstanceOf(Action.Read.class, all.get(1).event().body().action());
+        assertInstanceOf(Action.Answer.class, all.get(2).event().body().action());
+        assertEquals(List.of(new Got(all.get(0), Delivery.CATCH_UP), new Got(all.get(2), Delivery.LIVE)), got);
+    }
+
     private static Event read(Optional<Instant> occurred) {
         return new Event(
                 EventId.next(),
@@ -146,6 +185,16 @@ class EngineTest {
     }
 
     private record Got(LoggedEvent event, Delivery delivery) {}
+
+    /** Answers every read it receives live. */
+    private final class Answerer implements Surface {
+        @Override
+        public void receive(LoggedEvent e, Delivery d) {
+            if (d == Delivery.LIVE && e.event().body().action() instanceof Action.Read) {
+                engine.emit(this, answer(e.event().id()));
+            }
+        }
+    }
 
     private static final class Recorder implements Surface {
         final List<Got> got = new ArrayList<>();
