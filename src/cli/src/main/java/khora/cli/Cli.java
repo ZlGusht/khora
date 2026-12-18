@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,7 @@ import java.util.Set;
 import khora.engine.Engine;
 import khora.engine.LoggedEvent;
 import khora.event.Actor;
+import khora.event.EventId;
 import khora.event.EventJson;
 import khora.event.Identity.Id;
 import khora.event.Query;
@@ -31,24 +33,41 @@ import khora.sdk.Receipt;
 import khora.sdk.Tuples;
 
 /**
- * The command line: {@code assert}, {@code query} and {@code log}. {@code assert} and {@code query}
+ * The command line: {@code assert}, {@code query}, {@code log} and {@code help}. {@code assert} and {@code query}
  * open the file log, catch a fresh graph up from position 1, register the SDK after it, and act;
  * {@code log} only reads the file.
  *
  * <p>Exit codes: 0 success; 2 a user error (missing environment, bad input, refused tuples, unknown
  * stored ids, a log path that cannot be opened, the graph behind {@code --at-least}); 1 a broken log
  * (a malformed line, or the log file failing to read or write). An assert the graph refuses is
- * skipped, not an error.
+ * skipped, not an error: {@code assert} warns about it on stderr.
  */
 public final class Cli {
 
     static final String USAGE = """
             usage:
-              khora assert '<json>'          [[identity], [identity, attribute, value], ...]
-              khora query --kind K [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N]
-              khora query --related-to ID --via ATTRIBUTE [--at-least N]
+              khora assert '<json>'
+                  tuples: [[identity], [identity, attribute, value], ...]; prints <event id> <position>
+              khora query --kind K [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N] [--json]
+              khora query --related-to ID --via ATTRIBUTE [--at-least N] [--json]
+                  prints the things found as text; --json prints the result as one JSON line
               khora log [--from N]
-            environment: KHORA_ACTOR (for assert and query), KHORA_ON_BEHALF_OF, KHORA_LOG""";
+                  prints the events from position N (default 1), one per line: <position> <event JSON>
+              khora help | khora --help
+                  prints this
+
+            environment:
+              KHORA_ACTOR          who emits the event; required for assert and query
+              KHORA_ON_BEHALF_OF   optional: whom the actor acts for
+              KHORA_LOG            the log file; default ~/.khora/events.jsonl
+
+            exit codes:
+              0  success
+              2  a user error: bad input, refused tuples, missing KHORA_ACTOR, an unusable KHORA_LOG,
+                 an unknown stored id, the graph behind --at-least
+              1  a broken log: a malformed line, or the file failing to read or write""";
+
+    static final String HELP_HINT = "run \"khora help\" for usage";
 
     private static final Actor GRAPH = new Actor("khora:graph", Optional.empty());
 
@@ -75,14 +94,21 @@ public final class Cli {
     public int run(String... args) {
         try {
             if (args.length == 0) {
-                throw new UserError("no command");
+                err.println(USAGE);
+                return 2;
             }
             List<String> rest = List.of(args).subList(1, args.length);
             switch (args[0]) {
                 case "assert" -> assertCommand(rest);
                 case "query" -> queryCommand(rest);
                 case "log" -> logCommand(rest);
-                default -> throw new UserError("unknown command: " + args[0]);
+                case "help", "--help" -> out.println(USAGE);
+                default -> {
+                    err.println("khora: unknown command: " + args[0]);
+                    err.println(USAGE);
+                    err.println(HELP_HINT);
+                    return 2;
+                }
             }
             return 0;
         } catch (UserError e) {
@@ -112,9 +138,18 @@ public final class Cli {
         requireStored(tuples, run.graph());
         Receipt r = run.khora().assertTuples(tuples, Optional.of(clock.instant()));
         out.println(r.id() + " " + r.position());
+        warnIfSkipped(run.surface(), r.id(), err);
     }
 
     private void queryCommand(List<String> args) {
+        boolean json = args.contains("--json");
+        if (json) {
+            args = new ArrayList<>(args);
+            args.remove("--json");
+            if (args.contains("--json")) {
+                throw new UserError("--json given twice");
+            }
+        }
         Map<String, String> flags =
                 flags(args, Set.of("--kind", "--time-attr", "--from", "--to", "--related-to", "--via", "--at-least"));
         long atLeast = flags.containsKey("--at-least") ? number("--at-least", flags.get("--at-least")) : 0;
@@ -126,7 +161,11 @@ public final class Cli {
         } catch (IllegalStateException e) {
             throw new UserError(e.getMessage());
         }
-        out.println(EventJson.write(result));
+        if (json) {
+            out.println(EventJson.write(result));
+        } else {
+            ResultText.lines(result, clock.getZone()).forEach(out::println);
+        }
     }
 
     private void logCommand(List<String> args) {
@@ -143,8 +182,8 @@ public final class Cli {
 
     // ---- the run's surfaces ----
 
-    /** One run's surfaces: the SDK, and the graph it caught up. */
-    private record Run(Khora khora, Graph graph) {}
+    /** One run's surfaces: the SDK, the graph it caught up, and the graph's surface on the bus. */
+    private record Run(Khora khora, Graph graph, GraphSurface surface) {}
 
     private Run open(Actor actor) {
         Engine engine = new Engine(openLog(), clock);
@@ -153,7 +192,7 @@ public final class Cli {
         engine.register(surface, 1);
         Khora khora = new Khora(engine, actor, clock, surface::appliedPosition);
         engine.register(khora, engine.lastPosition() + 1);
-        return new Run(khora, graph);
+        return new Run(khora, graph, surface);
     }
 
     /**
@@ -189,6 +228,17 @@ public final class Cli {
             return new FileEventLog(path);
         } catch (UncheckedIOException e) {
             throw new UserError("KHORA_LOG " + path + " cannot be opened as a log file: " + e.getCause().getMessage());
+        }
+    }
+
+    /**
+     * Warns on {@code err} when {@code surface} skipped the event {@code id}: it is logged, but the
+     * graph will not apply it. Not an error; the exit code stays 0.
+     */
+    static void warnIfSkipped(GraphSurface surface, EventId id, PrintStream err) {
+        String reason = surface.refused().get(id);
+        if (reason != null) {
+            err.println("warning: the graph skipped this event: " + reason);
         }
     }
 

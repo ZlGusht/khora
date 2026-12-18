@@ -53,7 +53,7 @@ class OatmealScenarioTest {
         out.reset();
 
         int code = new Cli(env, at("2026-12-15T09:00"), o, e)
-                .run("query", "--kind", "Meal", "--time-attr", "eaten_at", "--from", "2026-12-14", "--to", "2026-12-15");
+                .run("query", "--kind", "Meal", "--time-attr", "eaten_at", "--from", "2026-12-14", "--to", "2026-12-15", "--json");
 
         assertEquals(0, code, err.toString());
         JsonNode result = new ObjectMapper().readTree(out.toString(StandardCharsets.UTF_8));

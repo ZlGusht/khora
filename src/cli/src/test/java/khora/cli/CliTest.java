@@ -55,9 +55,13 @@ class CliTest {
     }
 
     private int run(Map<String, String> env, String... args) {
+        return run(CLOCK, env, args);
+    }
+
+    private int run(Clock clock, Map<String, String> env, String... args) {
         out.reset();
         err.reset();
-        return new Cli(env, CLOCK, new PrintStream(out, true, StandardCharsets.UTF_8),
+        return new Cli(env, clock, new PrintStream(out, true, StandardCharsets.UTF_8),
                         new PrintStream(err, true, StandardCharsets.UTF_8))
                 .run(args);
     }
@@ -195,7 +199,7 @@ class CliTest {
 
         assertEquals(0, run(env(true), "assert", "[[\"" + event + "/2\",\"retracted\",{\"text\":\"true\"}]]"), err());
         assertEquals(0, run(env(true), "assert", "[[\"" + event + "/0\",\"grams\",{\"number\":120}]]"), err());
-        assertEquals(0, run(env(true), "query", "--kind", "Meal"), err());
+        assertEquals(0, run(env(true), "query", "--kind", "Meal", "--json"), err());
 
         com.fasterxml.jackson.databind.JsonNode things = new com.fasterxml.jackson.databind.ObjectMapper()
                 .readTree(out()).get("things");
@@ -214,7 +218,7 @@ class CliTest {
         Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(bad) + "}\n");
 
         assertEquals(0, run(env(true), "assert", NOTE), err());
-        assertEquals(0, run(env(true), "query", "--kind", "Note"), err());
+        assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
         assertTrue(out().contains("\"things\""), out());
         assertEquals(0, run(env(false), "log"), err());
     }
@@ -225,7 +229,7 @@ class CliTest {
         assertTrue(code != 1, "code " + code + ": " + err());
 
         assertEquals(0, run(env(true), "assert", NOTE), err());
-        assertEquals(0, run(env(true), "query", "--kind", "Note"), err());
+        assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
         assertEquals(1, things(out()), out());
         assertEquals(0, run(env(false), "log"), err());
     }
@@ -242,6 +246,133 @@ class CliTest {
         env.put("KHORA_LOG", file.resolve("events.jsonl").toString());
         assertEquals(2, run(env, "query", "--kind", "Note"), err());
         assertFalse(err().contains("\tat "), err());
+    }
+
+    // ---- readable output and help ----
+
+    /** A meal at 08:00Z containing 100 g of oats; the oats are labelled. */
+    private static final String OATMEAL = """
+            [["_:meal"],
+             ["_:meal", "kind", {"text": "Meal"}],
+             ["_:meal", "eaten_at", {"instant": "2026-12-14T08:00:00Z"}],
+             ["_:meal", "contains", {"ref": "_:oats"}],
+             ["_:meal", "grams", {"number": 100}],
+             ["_:oats"],
+             ["_:oats", "kind", {"text": "Product"}],
+             ["_:oats", "label", {"text": "Oats"}]]
+            """;
+
+    @Test
+    void queryPrintsReadableTextByDefault() {
+        Clock sofia = Clock.fixed(Instant.parse("2026-12-15T07:00:00Z"), java.time.ZoneId.of("Europe/Sofia"));
+        assertEquals(0, run(sofia, env(true), "assert", OATMEAL), err());
+        String event = out().strip().split(" ")[0];
+
+        assertEquals(0, run(sofia, env(true), "query", "--kind", "Meal"), err());
+
+        assertEquals(String.join("\n",
+                event + "/0  Meal",
+                "  eaten_at: 2026-12-14 10:00",
+                "  contains: Oats (" + event + "/5)",
+                "  grams: 100",
+                ""), out().replace(System.lineSeparator(), "\n"));
+    }
+
+    @Test
+    void queryTextSeparatesThingsAndNamesRefsWithoutLabel() {
+        assertEquals(0, run(env(true), "assert", """
+                [["_:a"], ["_:a", "kind", {"text": "Box"}], ["_:a", "kind", {"text": "Crate"}],
+                 ["_:a", "holds", {"ref": "_:b"}], ["_:a", "holds", {"ref": "_:c"}],
+                 ["_:a", "weight", {"number": 1.50}],
+                 ["_:b"], ["_:b", "kind", {"text": "Item"}],
+                 ["_:c"],
+                 ["_:d"], ["_:d", "kind", {"text": "Box"}]]
+                """), err());
+        String e = out().strip().split(" ")[0];
+
+        assertEquals(0, run(env(true), "query", "--kind", "Box"), err());
+
+        assertEquals(String.join("\n",
+                e + "/0  Box, Crate",
+                "  holds: Item (" + e + "/6), " + e + "/8",
+                "  weight: 1.50",
+                "",
+                e + "/9  Box",
+                ""), out().replace(System.lineSeparator(), "\n"));
+    }
+
+    @Test
+    void queryJsonFlagPrintsJson() throws IOException {
+        assertEquals(0, run(env(true), "assert", NOTE), err());
+
+        assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
+
+        assertEquals(1, out().strip().split("\n").length, out());
+        assertEquals(1, things(out()), out());
+    }
+
+    @Test
+    void queryWithNoMatchesSaysNothingFound() {
+        assertEquals(0, run(env(true), "query", "--kind", "Note"), err());
+
+        assertEquals("nothing found", out().strip());
+    }
+
+    @Test
+    void helpPrintsUsageAndExitsZero() {
+        for (String form : List.of("help", "--help")) {
+            assertEquals(0, run(env(false), form), err());
+            for (String word : List.of("assert", "query", "log", "help", "--json", "--at-least",
+                    "KHORA_ACTOR", "KHORA_ON_BEHALF_OF", "KHORA_LOG", "exit codes")) {
+                assertTrue(out().contains(word), form + " lacks " + word + ":\n" + out());
+            }
+            assertEquals("", err());
+        }
+    }
+
+    @Test
+    void noArgumentsPrintsUsageAndExitsTwo() {
+        assertEquals(2, run(env(false)));
+
+        assertEquals("", out());
+        assertTrue(err().contains(Cli.USAGE), err());
+    }
+
+    @Test
+    void unknownCommandPointsToHelp() {
+        assertEquals(2, run(env(false), "frobnicate"));
+
+        assertTrue(err().contains("run \"khora help\" for usage"), err());
+    }
+
+    /**
+     * No assert reaches the graph refused through the CLI: its pre-checks refuse every case the graph
+     * would. So the warning is tested through the method that decides it, with a surface that skipped
+     * an event.
+     */
+    @Test
+    void assertWarnsWhenTheGraphSkipsTheEvent() {
+        khora.engine.Engine engine = new khora.engine.Engine(new khora.log.file.FileEventLog(log()), CLOCK);
+        khora.graph.GraphSurface surface = new khora.graph.GraphSurface(
+                new khora.graph.Graph(), engine, new Actor("graph", Optional.empty()));
+        engine.register(surface, 1);
+        Event bad = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
+                new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
+                        new Temp("_:m"), Optional.of("contains"), Optional.of(new Ref(new Id("bogus/0"))))))));
+        Event good = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
+                new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
+                        new Temp("_:n"), Optional.empty(), Optional.empty())))));
+        engine.emit(null, bad);
+        engine.emit(null, good);
+        PrintStream e = new PrintStream(err, true, StandardCharsets.UTF_8);
+
+        err.reset();
+        Cli.warnIfSkipped(surface, good.id(), e);
+        assertEquals("", err());
+
+        Cli.warnIfSkipped(surface, bad.id(), e);
+        assertEquals("warning: the graph skipped this event: " + surface.refused().get(bad.id()),
+                err().strip());
     }
 
     /** The number of things in a printed query result. */
