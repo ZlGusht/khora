@@ -26,7 +26,7 @@ src/cli/build/install/khora/bin/khora log --from 1
 Commands:
 
 - `assert '<json>'`: an array of `[identity]` (creates a new thing) or `[identity, attribute, value]`. An identity or ref target is a new thing named `_:…`, created in the same assert, or a stored thing's id `<event id>/<n>`; a create always names a new thing. A value is `{"text": …}`, `{"number": …}`, `{"instant": "ISO-8601"}` or `{"ref": "_:x" | "<id>"}`. `["<statement id>", "retracted", {"text": "true"}]` retracts a stored statement; a value is replaced by retracting the old statement and asserting a new one. Stored ids are checked against the log first: an unknown one is refused (exit 2) and nothing is logged. Prints `<event id> <position>`; the thing or statement made by the tuple at 0-based index n gets the id `<event id>/<n>`.
-- `query --kind K [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N]`: dates are days in the local time zone, `--to` exclusive. Prints the result as JSON.
+- `query --kind K [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N]`: dates are days in the local time zone, `--to` exclusive. `--at-least N` refuses the query (exit 2) unless the graph has applied the log up to position N. Prints the result as JSON.
 - `query --related-to <id> --via <attribute> [--at-least N]`
 - `log [--from N]`: prints the events from position N (default 1), one line each: `<position> <event JSON>`. It reads the file only, not the graph.
 
@@ -38,7 +38,7 @@ Environment:
 | `KHORA_ON_BEHALF_OF` | optional: whom the actor acts for |
 | `KHORA_LOG` | the log file; default `~/.khora/events.jsonl` |
 
-Exit codes: 0 success, 2 a user error (missing `KHORA_ACTOR`, bad input, refused tuples, a `KHORA_LOG` that cannot be opened, log behind `--at-least`), 1 a broken log (a malformed line, or the file failing to read or write).
+Exit codes: 0 success, 2 a user error (missing `KHORA_ACTOR`, bad input, refused tuples, a `KHORA_LOG` that cannot be opened, an unknown stored id, the graph behind `--at-least`), 1 a broken log (a malformed line, or the file failing to read or write).
 
 An assert the graph cannot apply (for example a `retracted` naming no stored statement) stays in the log, but the graph skips it whole, every time it reads the log; it does not break later commands.
 

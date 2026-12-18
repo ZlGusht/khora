@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.LongSupplier;
 import khora.engine.Delivery;
 import khora.engine.Engine;
 import khora.engine.LoggedEvent;
@@ -38,10 +39,23 @@ public final class Khora implements Surface {
     /** The Answer's result to {@link #waitingOn}, once it arrived. */
     private Result answer;
 
+    /** The position the answering surface has reached; {@link #query} checks {@code atLeastPosition} against it. */
+    private final LongSupplier appliedPosition;
+
+    /** Checks {@code atLeastPosition} against the engine's last position. */
     public Khora(Engine engine, Actor actor, Clock clock) {
+        this(engine, actor, clock, engine::lastPosition);
+    }
+
+    /**
+     * Checks {@code atLeastPosition} against {@code appliedPosition}: the position up to which the
+     * surface that answers reads has applied the log (for the graph, {@code GraphSurface::appliedPosition}).
+     */
+    public Khora(Engine engine, Actor actor, Clock clock, LongSupplier appliedPosition) {
         this.engine = engine;
         this.actor = actor;
         this.clock = clock;
+        this.appliedPosition = appliedPosition;
     }
 
     /** Emits an assert of {@code tuples} by this actor; {@code occurred} is when what it says happened. */
@@ -58,15 +72,16 @@ public final class Khora implements Surface {
     /**
      * Emits a Read of {@code q} and returns the result of its Answer.
      *
-     * @param atLeastPosition the log must reach this position first (for reading one's own writes)
-     * @throws IllegalStateException when the log is behind {@code atLeastPosition}, or when no Answer
-     *     to the Read arrived while it was emitted
+     * @param atLeastPosition the answering surface must have applied the log up to this position
+     *     first (for reading one's own writes)
+     * @throws IllegalStateException when the applied position is behind {@code atLeastPosition}, or
+     *     when no Answer to the Read arrived while it was emitted
      */
     public Result query(Query q, long atLeastPosition) {
-        long last = engine.lastPosition();
-        if (last < atLeastPosition) {
+        long applied = appliedPosition.getAsLong();
+        if (applied < atLeastPosition) {
             throw new IllegalStateException(
-                    "log is at position " + last + ", query needs at least " + atLeastPosition);
+                    "the log is applied up to position " + applied + ", query needs at least " + atLeastPosition);
         }
         EventId read = EventId.next();
         waitingOn = read;

@@ -32,6 +32,9 @@ public final class GraphSurface implements Surface {
     private final Actor self;
     private final Map<EventId, String> refused = new LinkedHashMap<>();
 
+    /** The position of the last event this surface has seen (applied, skipped or answered); 0 before any. */
+    private long appliedPosition;
+
     public GraphSurface(Graph g, Engine engine, Actor self) {
         this.g = g;
         this.engine = engine;
@@ -41,6 +44,7 @@ public final class GraphSurface implements Surface {
     @Override
     public void receive(LoggedEvent e, Delivery d) {
         Event event = e.event();
+        appliedPosition = Math.max(appliedPosition, e.position());
         switch (event.body().action()) {
             case Assert a -> {
                 try {
@@ -52,12 +56,16 @@ public final class GraphSurface implements Surface {
             }
             case Read r -> {
                 if (d == Delivery.LIVE) {
-                    engine.emit(this, new Event(
+                    LoggedEvent answer = engine.emit(this, new Event(
                             EventId.next(),
                             Optional.of(event.id()),
                             Optional.empty(),
                             Optional.empty(),
                             new Emitted(self, new Answer(g.query(r.query())))));
+                    // The engine does not deliver the answer back here; count it as seen when nothing lies between.
+                    if (answer.position() == appliedPosition + 1) {
+                        appliedPosition = answer.position();
+                    }
                 }
             }
             case Answer a -> {}
@@ -67,5 +75,14 @@ public final class GraphSurface implements Surface {
     /** The asserts this surface skipped, in log order: event id to why the graph refused it. Read-only. */
     public Map<EventId, String> refused() {
         return Collections.unmodifiableMap(refused);
+    }
+
+    /**
+     * The position up to which the graph has seen the log: every event at or before it has been
+     * applied, skipped as refused, or answered. The engine's last position can be ahead of it, for
+     * example when another process appended to the log since this surface caught up.
+     */
+    public long appliedPosition() {
+        return appliedPosition;
     }
 }

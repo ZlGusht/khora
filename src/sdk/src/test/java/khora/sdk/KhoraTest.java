@@ -101,6 +101,26 @@ class KhoraTest {
     }
 
     @Test
+    void atLeastIsCheckedAgainstWhatTheGraphApplied() {
+        log = new FileEventLog(dir.resolve("events.jsonl"));
+        Clock clock = Clock.fixed(T, ZoneOffset.UTC);
+        engine = new Engine(log, clock);
+        GraphSurface graph = new GraphSurface(new Graph(), engine, GRAPH);
+        engine.register(graph, 1);
+        khora = new Khora(engine, ME, clock, graph::appliedPosition);
+        engine.register(khora, engine.lastPosition() + 1);
+        Receipt r = khora.assertTuples(note(), Optional.empty());
+        assertEquals(1, khora.query(Q, r.position()).things().size());
+
+        // Another writer appends to the file; the engine's log is ahead of the graph.
+        new FileEventLog(dir.resolve("events.jsonl")).append(log.readFrom(1).getFirst().event());
+        long last = engine.lastPosition();
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> khora.query(Q, last));
+        assertEquals(true, e.getMessage().contains(String.valueOf(last)), e.getMessage());
+        assertEquals(last, engine.lastPosition());
+    }
+
+    @Test
     void queryWithoutAnAnswerFails() {
         log = new FileEventLog(dir.resolve("events.jsonl"));
         Clock clock = Clock.fixed(T, ZoneOffset.UTC);

@@ -149,8 +149,9 @@ public final class Cli {
     private Run open(Actor actor) {
         Engine engine = new Engine(openLog(), clock);
         Graph graph = new Graph();
-        engine.register(new GraphSurface(graph, engine, GRAPH), 1);
-        Khora khora = new Khora(engine, actor, clock);
+        GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
+        engine.register(surface, 1);
+        Khora khora = new Khora(engine, actor, clock, surface::appliedPosition);
         engine.register(khora, engine.lastPosition() + 1);
         return new Run(khora, graph);
     }

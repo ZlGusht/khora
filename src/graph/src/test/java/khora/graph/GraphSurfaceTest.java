@@ -149,6 +149,42 @@ class GraphSurfaceTest {
         }
     }
 
+    @Test
+    void appliedPositionFollowsWhatTheGraphHasSeen() {
+        ListLog log = new ListLog();
+        Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        engine.emit((e, d) -> {}, GraphTest.oatmeal());
+        engine.emit((e, d) -> {}, poisoned());
+
+        GraphSurface surface = new GraphSurface(new Graph(), engine, GRAPH);
+        assertEquals(0, surface.appliedPosition());
+        engine.register(surface, 1);
+        assertEquals(2, surface.appliedPosition());
+
+        engine.emit((e, d) -> {}, GraphTest.oatmeal());
+        assertEquals(3, surface.appliedPosition());
+
+        Event read = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
+                new Emitted(GraphTest.ME, new Read(kind("Meal"))));
+        engine.emit((e, d) -> {}, read);
+        // The read at 4 and the graph's own answer at 5.
+        assertEquals(5, log.lastPosition());
+        assertEquals(5, surface.appliedPosition());
+    }
+
+    @Test
+    void appliedPositionLagsWhileEventsWait() {
+        ListLog log = new ListLog();
+        Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        GraphSurface surface = new GraphSurface(new Graph(), engine, GRAPH);
+        engine.register(surface, 1);
+        // Appended behind the engine's back, as another process would.
+        log.append(GraphTest.oatmeal());
+
+        assertEquals(1, log.lastPosition());
+        assertEquals(0, surface.appliedPosition());
+    }
+
     private static List<Event> answers(ListLog log) {
         return log.events.stream()
                 .map(LoggedEvent::event)
