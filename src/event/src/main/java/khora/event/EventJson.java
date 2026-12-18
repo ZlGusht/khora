@@ -68,6 +68,11 @@ public final class EventJson {
         return event(node);
     }
 
+    /** Reads an event from a JSON tree already parsed, in the form {@link #write(Event)} gives. */
+    public static Event read(JsonNode node) {
+        return event(node);
+    }
+
     /** The JSON form of a result, {@code {"things": [thing]}}, on one line. */
     public static String write(Result result) {
         try {

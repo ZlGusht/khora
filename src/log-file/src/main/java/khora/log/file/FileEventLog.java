@@ -159,7 +159,7 @@ public final class FileEventLog implements EventLog {
             if (event == null || !event.isObject()) {
                 throw new IllegalArgumentException("missing event object");
             }
-            return EventJson.read(MAPPER.writeValueAsString(event));
+            return EventJson.read(event);
         } catch (JsonProcessingException e) {
             throw new LogFormatException("line " + lineNumber + ": not valid JSON: " + e.getOriginalMessage(), e);
         } catch (RuntimeException e) {
