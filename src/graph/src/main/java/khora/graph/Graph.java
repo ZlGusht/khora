@@ -55,13 +55,11 @@ public final class Graph {
      * Adds the assert's things and statements, and applies its retractions. Checks the whole assert
      * before changing anything, so a refused assert leaves the graph as it was: it has no effect.
      *
-     * @throws IllegalArgumentException if the event is not an assert, or a tuple names an unknown
-     *     temp name, thing or statement, or has only one of attribute and value
+     * @throws IllegalArgumentException if a tuple names an unknown temp name, thing or statement, or
+     *     has only one of attribute and value
      */
     public void apply(Event assertEvent) {
-        if (!(assertEvent.body().action() instanceof Assert a)) {
-            throw new IllegalArgumentException("not an assert: " + assertEvent.id());
-        }
+        Assert a = (Assert) assertEvent.body().action();
         String prefix = assertEvent.id() + "/";
         List<Tuple> tuples = a.tuples();
 
