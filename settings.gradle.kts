@@ -20,3 +20,6 @@ project(":log-file").projectDir = file("src/log-file")
 
 include(":graph")
 project(":graph").projectDir = file("src/graph")
+
+include(":sdk")
+project(":sdk").projectDir = file("src/sdk")
