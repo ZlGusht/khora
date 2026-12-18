@@ -173,11 +173,41 @@ class GraphTest {
 
     @Test
     void unknownTempNameIsRejected() {
-        Event bad = assertOf(List.of(create("_:a"), tuple("_:a", "contains", new Ref(new Temp("_:nowhere")))));
+        Event bad = assertOf(List.of(
+                create("_:a"),
+                tuple("_:a", "kind", new Text("Orphan")),
+                tuple("_:a", "contains", new Ref(new Temp("_:nowhere")))));
 
-        assertThrows(IllegalArgumentException.class, () -> graph.apply(bad));
-        assertEquals(0, graph.query(new ByKind("x", Optional.empty(), Optional.empty(), Optional.empty()))
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> graph.apply(bad));
+        assertTrue(e.getMessage().contains("_:nowhere"), e.getMessage());
+        assertEquals(0, graph.query(new ByKind("Orphan", Optional.empty(), Optional.empty(), Optional.empty()))
                 .things().size());
+        assertFalse(graph.hasThing(bad.id() + "/0"));
+    }
+
+    @Test
+    void retractingAnUnknownStatementIsRefused() {
+        Event e = oatmeal();
+        graph.apply(e);
+        Event bad = assertOf(List.of(
+                new Tuple(new Id(e.id() + "/99"), Optional.of("retracted"), Optional.of(new Text("true")))));
+
+        IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class, () -> graph.apply(bad));
+
+        assertTrue(refusal.getMessage().contains(e.id() + "/99"), refusal.getMessage());
+        assertEquals(1, graph.query(meals("2026-12-14T00:00:00Z", "2026-12-15T00:00:00Z")).things().size());
+    }
+
+    @Test
+    void thingWithoutTheTimeAttributeIsOutsideEveryRange() {
+        Event e = assertOf(List.of(create("_:snack"), tuple("_:snack", "kind", new Text("Meal"))));
+        graph.apply(e);
+
+        assertEquals(0, graph.query(meals("2000-01-01T00:00:00Z", "2100-01-01T00:00:00Z")).things().size());
+        ByKind openRange = new ByKind("Meal", Optional.of("eaten_at"), Optional.empty(), Optional.empty());
+        assertEquals(0, graph.query(openRange).things().size());
+        assertEquals(List.of(e.id() + "/0"),
+                graph.query(allMeals()).things().stream().map(Thing::id).toList());
     }
 
     @Test

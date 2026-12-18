@@ -150,6 +150,27 @@ class GraphSurfaceTest {
     }
 
     @Test
+    void retractingAnUnknownStatementIsSkippedAndRecorded() {
+        ListLog log = new ListLog();
+        Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        Graph graph = new Graph();
+        GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
+        engine.register(surface, 1);
+        Event meal = GraphTest.oatmeal();
+        engine.emit((e, d) -> {}, meal);
+
+        String missing = meal.id() + "/99";
+        Event bad = GraphTest.assertOf(List.of(
+                new Tuple(new Id(missing), Optional.of("retracted"), Optional.of(new Text("true")))));
+        engine.emit((e, d) -> {}, bad);
+
+        assertEquals(List.of(bad.id()), List.copyOf(surface.refused().keySet()));
+        assertTrue(surface.refused().get(bad.id()).contains(missing), surface.refused().toString());
+        assertEquals(2, log.lastPosition());
+        assertEquals(1, graph.query(kind("Meal")).things().size());
+    }
+
+    @Test
     void appliedPositionFollowsWhatTheGraphHasSeen() {
         ListLog log = new ListLog();
         Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
