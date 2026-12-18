@@ -1,7 +1,9 @@
 package khora.graph;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -176,5 +178,20 @@ class GraphTest {
         assertThrows(IllegalArgumentException.class, () -> graph.apply(bad));
         assertEquals(0, graph.query(new ByKind("x", Optional.empty(), Optional.empty(), Optional.empty()))
                 .things().size());
+    }
+
+    @Test
+    void knowsItsThingsAndStatements() {
+        Graph g = new Graph();
+        Event e = oatmeal();
+        g.apply(e);
+
+        assertTrue(g.hasThing(e.id() + "/0"));
+        assertTrue(g.hasThing(e.id() + "/5"));
+        assertFalse(g.hasThing(e.id() + "/1"));
+        assertFalse(g.hasThing("bogus/0"));
+        assertTrue(g.hasStatement(e.id() + "/1"));
+        assertFalse(g.hasStatement(e.id() + "/0"));
+        assertFalse(g.hasStatement("bogus/1"));
     }
 }

@@ -161,12 +161,49 @@ class CliTest {
     }
 
     @Test
-    void storedIdsAreRefused() throws IOException {
+    void unknownStoredIdsAreRefusedAndNothingIsLogged() throws IOException {
+        assertEquals(0, run(env(true), "assert", NOTE));
+        String note = out().strip().split(" ")[0] + "/0";
+        long size = Files.size(log());
+
         assertEquals(2, run(env(true), "assert", "[[\"_:m\"],[\"_:m\",\"contains\",{\"ref\":\"bogus/0\"}]]"));
         assertTrue(err().contains("bogus/0"), err());
         assertEquals(2, run(env(true), "assert", "[[\"bogus/0\",\"kind\",{\"text\":\"Note\"}]]"));
         assertTrue(err().contains("bogus/0"), err());
+        assertEquals(2, run(env(true), "assert", "[[\"bogus/1\",\"retracted\",{\"text\":\"true\"}]]"));
+        assertTrue(err().contains("bogus/1"), err());
+        // A thing id is not a statement id, and a statement id is not a thing id.
+        assertEquals(2, run(env(true), "assert", "[[\"" + note + "\",\"retracted\",{\"text\":\"true\"}]]"));
+        assertEquals(2, run(env(true), "assert", "[[\"" + note.replace("/0", "/1") + "\",\"label\",{\"text\":\"x\"}]]"));
+        // A create names a new thing.
+        assertEquals(2, run(env(true), "assert", "[[\"" + note + "\"]]"));
+        assertEquals(size, Files.size(log()));
+    }
+
+    @Test
+    void retractedOnANewThingIsRefused() throws IOException {
+        assertEquals(2, run(env(true), "assert", "[[\"_:n\"],[\"_:n\",\"retracted\",{\"text\":\"true\"}]]"));
+        assertTrue(err().contains("retracted"), err());
         assertTrue(!Files.exists(log()) || Files.size(log()) == 0);
+    }
+
+    @Test
+    void aValueIsReplacedByRetractAndAssert() throws IOException {
+        assertEquals(0, run(env(true), "assert",
+                "[[\"_:m\"],[\"_:m\",\"kind\",{\"text\":\"Meal\"}],[\"_:m\",\"grams\",{\"number\":100}]]"), err());
+        String event = out().strip().split(" ")[0];
+
+        assertEquals(0, run(env(true), "assert", "[[\"" + event + "/2\",\"retracted\",{\"text\":\"true\"}]]"), err());
+        assertEquals(0, run(env(true), "assert", "[[\"" + event + "/0\",\"grams\",{\"number\":120}]]"), err());
+        assertEquals(0, run(env(true), "query", "--kind", "Meal"), err());
+
+        com.fasterxml.jackson.databind.JsonNode things = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(out()).get("things");
+        assertEquals(1, things.size(), out());
+        assertEquals(event + "/0", things.get(0).get("id").asText(), out());
+        com.fasterxml.jackson.databind.JsonNode grams = things.get(0).get("attributes").get("grams");
+        assertEquals(1, grams.size(), out());
+        assertEquals(120, grams.get(0).get("number").intValue(), out());
     }
 
     @Test

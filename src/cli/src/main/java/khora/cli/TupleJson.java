@@ -8,10 +8,11 @@ import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import java.util.List;
 import khora.event.EventJson;
+import khora.event.Identity;
 import khora.event.Identity.Id;
+import khora.event.Identity.Temp;
 import khora.event.Tuple;
 import khora.event.Value;
-import khora.event.Value.Ref;
 import khora.sdk.Tuples;
 
 /**
@@ -31,10 +32,11 @@ final class TupleJson {
     private TupleJson() {}
 
     /**
-     * @throws IllegalArgumentException when {@code json} is not valid JSON, not of that shape, or
-     *     names a stored id as identity or ref target (only new things, named {@code _:…}, for now:
-     *     {@link Tuples} has no builder for stored ids, and the graph would refuse an unknown one only
-     *     after the assert is logged)
+     * An identity or ref target starting with {@code _:} is a new thing's temp name; any other is a
+     * stored id. Stored ids are not checked here: only the graph knows them.
+     *
+     * @throws IllegalArgumentException when {@code json} is not valid JSON, not of that shape, a
+     *     create names a stored id, or {@link Tuples#build} refuses the tuples
      */
     static List<Tuple> read(String json) {
         JsonNode root;
@@ -63,23 +65,20 @@ final class TupleJson {
             throw new IllegalArgumentException(where + "identity must be a string");
         }
         String identity = t.get(0).asText();
-        if (!identity.startsWith("_:")) {
-            throw new IllegalArgumentException(
-                    where + "only new things (named _:…) can be asserted for now, not the stored id " + identity);
-        }
+        boolean isNew = identity.startsWith("_:");
         if (t.size() == 1) {
+            if (!isNew) {
+                throw new IllegalArgumentException(
+                        where + "a create names a new thing (_:…), not the stored id " + identity);
+            }
             tuples.create(identity);
             return;
         }
         if (!t.get(1).isTextual()) {
             throw new IllegalArgumentException(where + "attribute must be a string");
         }
-        Value value = value(where, t.get(2));
-        if (value instanceof Ref(Id target)) {
-            throw new IllegalArgumentException(
-                    where + "only new things (named _:…) can be referred to for now, not the stored id " + target.value());
-        }
-        tuples.set(identity, t.get(1).asText(), value);
+        Identity subject = isNew ? new Temp(identity) : new Id(identity);
+        tuples.set(subject, t.get(1).asText(), value(where, t.get(2)));
     }
 
     private static Value value(String where, JsonNode node) {

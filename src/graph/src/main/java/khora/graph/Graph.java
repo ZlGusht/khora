@@ -122,6 +122,16 @@ public final class Graph {
         }
     }
 
+    /** Whether a thing with this id was created. */
+    public boolean hasThing(String id) {
+        return things.containsKey(id);
+    }
+
+    /** Whether a statement with this id is stored, retracted or not. */
+    public boolean hasStatement(String id) {
+        return statements.containsKey(id);
+    }
+
     /** The things the query matches, each with its non-retracted attributes and its refs expanded one level. */
     public Result query(Query q) {
         Set<String> ids = switch (q) {

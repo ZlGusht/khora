@@ -17,15 +17,18 @@ import khora.engine.Engine;
 import khora.engine.LoggedEvent;
 import khora.event.Actor;
 import khora.event.EventJson;
+import khora.event.Identity.Id;
 import khora.event.Query;
 import khora.event.Result;
 import khora.event.Tuple;
+import khora.event.Value.Ref;
 import khora.graph.Graph;
 import khora.graph.GraphSurface;
 import khora.log.file.FileEventLog;
 import khora.log.file.LogFormatException;
 import khora.sdk.Khora;
 import khora.sdk.Receipt;
+import khora.sdk.Tuples;
 
 /**
  * The command line: {@code assert}, {@code query} and {@code log}. {@code assert} and {@code query}
@@ -105,7 +108,9 @@ public final class Cli {
         } catch (IllegalArgumentException e) {
             throw new UserError("assert refused: " + e.getMessage());
         }
-        Receipt r = open(actor).assertTuples(tuples, Optional.of(clock.instant()));
+        Run run = open(actor);
+        requireStored(tuples, run.graph());
+        Receipt r = run.khora().assertTuples(tuples, Optional.of(clock.instant()));
         out.println(r.id() + " " + r.position());
     }
 
@@ -117,7 +122,7 @@ public final class Cli {
         Actor actor = actor();
         Result result;
         try {
-            result = open(actor).query(query, atLeast);
+            result = open(actor).khora().query(query, atLeast);
         } catch (IllegalStateException e) {
             throw new UserError(e.getMessage());
         }
@@ -138,12 +143,37 @@ public final class Cli {
 
     // ---- the run's surfaces ----
 
-    private Khora open(Actor actor) {
+    /** One run's surfaces: the SDK, and the graph it caught up. */
+    private record Run(Khora khora, Graph graph) {}
+
+    private Run open(Actor actor) {
         Engine engine = new Engine(openLog(), clock);
-        engine.register(new GraphSurface(new Graph(), engine, GRAPH), 1);
+        Graph graph = new Graph();
+        engine.register(new GraphSurface(graph, engine, GRAPH), 1);
         Khora khora = new Khora(engine, actor, clock);
         engine.register(khora, engine.lastPosition() + 1);
-        return khora;
+        return new Run(khora, graph);
+    }
+
+    /**
+     * Refuses tuples naming a stored id the caught-up graph does not have: a {@code retracted}
+     * identity must be a stored statement, any other identity or ref target a stored thing. So an
+     * assert the graph would skip is not logged.
+     */
+    private static void requireStored(List<Tuple> tuples, Graph graph) {
+        for (int n = 0; n < tuples.size(); n++) {
+            Tuple t = tuples.get(n);
+            if (t.identity() instanceof Id(String id)) {
+                boolean retract = t.attribute().orElse("").equals(Tuples.RETRACTED);
+                if (retract ? !graph.hasStatement(id) : !graph.hasThing(id)) {
+                    throw new UserError("assert refused: tuple " + n + ": no stored "
+                            + (retract ? "statement " : "thing ") + id);
+                }
+            }
+            if (t.value().orElse(null) instanceof Ref(Id(String target)) && !graph.hasThing(target)) {
+                throw new UserError("assert refused: tuple " + n + ": no stored thing " + target);
+            }
+        }
     }
 
     /** The file log at {@code KHORA_LOG}; a path that is not usable as a log file is a user error. */
