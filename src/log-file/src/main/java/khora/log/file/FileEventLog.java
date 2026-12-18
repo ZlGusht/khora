@@ -45,10 +45,7 @@ public final class FileEventLog implements EventLog {
     public FileEventLog(Path file) {
         this.file = file;
         try {
-            Path parent = file.toAbsolutePath().getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
+            Files.createDirectories(file.toAbsolutePath().getParent());
             try (FileChannel ignored = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
                 // created if missing; nothing to write
             }
@@ -106,11 +103,7 @@ public final class FileEventLog implements EventLog {
     }
 
     private static byte[] readAll(FileChannel channel) throws IOException {
-        long size = channel.size();
-        if (size > Integer.MAX_VALUE) {
-            throw new IOException("event log larger than 2 GiB");
-        }
-        ByteBuffer buffer = ByteBuffer.allocate((int) size);
+        ByteBuffer buffer = ByteBuffer.allocate((int) channel.size());
         while (buffer.hasRemaining()) {
             if (channel.read(buffer, buffer.position()) < 0) {
                 break;

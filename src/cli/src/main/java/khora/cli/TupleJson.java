@@ -41,7 +41,7 @@ final class TupleJson {
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("invalid JSON: " + e.getOriginalMessage());
         }
-        if (root == null || !root.isArray()) {
+        if (!root.isArray()) {
             throw new IllegalArgumentException("tuples must be a JSON array of arrays");
         }
         Tuples tuples = new Tuples();
