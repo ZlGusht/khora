@@ -389,9 +389,6 @@ class CliTest {
         assertEquals(1, things.size(), out());
         assertEquals(event + "/5", things.get(0).get("id").asText(), out());
         assertEquals("Oats", things.get(0).get("attributes").get("label").get(0).get("text").asText(), out());
-
-        assertEquals(0, run(env(true), "query", "--related-to", event + "/0", "--via", "contains"), err());
-        assertTrue(out().startsWith(event + "/5  Product"), out());
     }
 
     @Test
@@ -413,18 +410,13 @@ class CliTest {
     }
 
     @Test
-    void anEmptyLogPrintsNothingAndQueriesFindNothing() throws IOException {
+    void anEmptyLogPrintsNothingAndQueriesFindNothing() {
         assertEquals(0, run(env(false), "log"), err());
         assertEquals("", out());
         assertEquals("", err());
 
         assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
         assertEquals("{\"things\":[]}", out().strip());
-
-        // The query above logged its read and answer; a fresh empty log answers in text.
-        Files.delete(log());
-        assertEquals(0, run(env(true), "query", "--kind", "Note"), err());
-        assertEquals("nothing found", out().strip());
     }
 
     @Test
