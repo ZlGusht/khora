@@ -1,5 +1,6 @@
 package khora.log.file;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -113,6 +114,69 @@ class FileEventLogTest {
         LogFormatException e = assertThrows(LogFormatException.class, () -> log.readFrom(1));
 
         assertTrue(e.getMessage().contains("line 3"), e.getMessage());
+    }
+
+    @Test
+    void appendAfterCutOffLastLineIsRefusedAndLeavesTheFileAlone() throws IOException {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog log = new FileEventLog(file);
+        log.append(event());
+        String full = "{\"v\":1,\"event\":" + EventJson.write(event()) + "}";
+        Files.writeString(file, full.substring(0, full.length() / 2), StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.APPEND);
+        byte[] before = Files.readAllBytes(file);
+
+        LogFormatException e = assertThrows(LogFormatException.class, () -> log.append(event()));
+
+        assertTrue(e.getMessage().contains("line 2"), e.getMessage());
+        assertTrue(e.getMessage().contains("cut off"), e.getMessage());
+        assertArrayEquals(before, Files.readAllBytes(file));
+    }
+
+    @Test
+    void secondLogOnTheSameFileSeesTheFirstsAppends() {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog first = new FileEventLog(file);
+        Event a = event();
+        Event b = event();
+        first.append(a);
+        first.append(b);
+
+        FileEventLog second = new FileEventLog(file);
+        assertEquals(2, second.lastPosition());
+        Event c = event();
+        assertEquals(3, second.append(c));
+
+        assertEquals(List.of(new LoggedEvent(1, a), new LoggedEvent(2, b), new LoggedEvent(3, c)), second.readFrom(1));
+        assertEquals(List.of(new LoggedEvent(3, c)), first.readFrom(3));
+        assertEquals(4, first.append(event()));
+    }
+
+    @Test
+    void readFromZeroStartsAtOneAndPastTheEndIsEmpty() {
+        FileEventLog log = new FileEventLog(dir.resolve("events.jsonl"));
+        Event a = event();
+        Event b = event();
+        log.append(a);
+        log.append(b);
+
+        assertEquals(List.of(new LoggedEvent(1, a), new LoggedEvent(2, b)), log.readFrom(0));
+        assertEquals(List.of(), log.readFrom(3));
+        assertEquals(List.of(), log.readFrom(100));
+    }
+
+    @Test
+    void lineWithoutVersionIsRefused() throws IOException {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog log = new FileEventLog(file);
+        log.append(event());
+        Files.writeString(file, "{\"event\":" + EventJson.write(event()) + "}\n", StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.APPEND);
+
+        LogFormatException e = assertThrows(LogFormatException.class, () -> log.readFrom(1));
+
+        assertTrue(e.getMessage().contains("line 2"), e.getMessage());
+        assertTrue(e.getMessage().contains("\"v\""), e.getMessage());
     }
 
     @Test
