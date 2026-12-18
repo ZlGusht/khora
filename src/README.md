@@ -1,6 +1,44 @@
 # khora code
 
-There are no modules yet. The earlier code is kept at the git tag `pre-cleanup`.
+## Modules
+
+| Module | Holds |
+| --- | --- |
+| `event` | the event model (events, actors, tuples, values, queries, results) and its JSON form, `EventJson` |
+| `engine` | the event bus: logs every emitted event first, then delivers it to the registered surfaces |
+| `log-file` | the event log kept in one file, one JSON line per event |
+| `graph` | the in-memory graph: applies asserts and answers reads on the bus |
+| `sdk` | what callers use: `Tuples` to build an assert, `Khora` to assert and query as one actor |
+| `cli` | the `khora` command line: `assert`, `query`, `log` |
+
+The earlier code is kept at the git tag `pre-cleanup`.
+
+## Running the CLI
+
+```sh
+./gradlew :cli:installDist
+export KHORA_ACTOR=Ic
+src/cli/build/install/khora/bin/khora assert '[["_:n"], ["_:n", "kind", {"text": "Note"}]]'
+src/cli/build/install/khora/bin/khora query --kind Note
+src/cli/build/install/khora/bin/khora log --from 1
+```
+
+Commands:
+
+- `assert '<json>'`: an array of `[identity]` (creates a new thing) or `[identity, attribute, value]`; identities and ref targets are new things named `_:…` (stored ids are refused for now); a value is `{"text": …}`, `{"number": …}`, `{"instant": "ISO-8601"}` or `{"ref": "_:x"}`. Prints `<event id> <position>`.
+- `query --kind K [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N]`: dates are days in the local time zone, `--to` exclusive. Prints the result as JSON.
+- `query --related-to <id> --via <attribute> [--at-least N]`
+- `log [--from N]`: prints the events from position N (default 1), one JSON line each.
+
+Environment:
+
+| Variable | Means |
+| --- | --- |
+| `KHORA_ACTOR` | who emits the event; required for `assert` and `query` |
+| `KHORA_ON_BEHALF_OF` | optional: whom the actor acts for |
+| `KHORA_LOG` | the log file; default `~/.khora/events.jsonl` |
+
+Exit codes: 0 success, 2 a user error (missing `KHORA_ACTOR`, bad input, refused tuples, log behind `--at-least`), 1 a broken log (a malformed line, or an event the graph refuses).
 
 Java 25 everywhere: the code is compiled and tested with Java 25, and the Gradle daemon runs on Java 25. Gradle downloads JDK 25 by itself when the machine has none.
 

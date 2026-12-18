@@ -23,3 +23,6 @@ project(":graph").projectDir = file("src/graph")
 
 include(":sdk")
 project(":sdk").projectDir = file("src/sdk")
+
+include(":cli")
+project(":cli").projectDir = file("src/cli")

@@ -66,4 +66,18 @@ class EventJsonTest {
 
         assertEquals(event, EventJson.read(EventJson.write(event)));
     }
+
+    @Test
+    void readsValuesAndWritesResults() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper m = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertEquals(new Text("Oats"), EventJson.readValue(m.readTree("{\"text\":\"Oats\"}")));
+        assertEquals(new Ref(new Temp("_:x")), EventJson.readValue(m.readTree("{\"ref\":\"_:x\"}")));
+        assertEquals(new InstantValue(FROM), EventJson.readValue(m.readTree("{\"instant\":\"" + FROM + "\"}")));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, () -> EventJson.readValue(m.readTree("\"Oats\"")));
+
+        Result result = new Result(List.of(new Thing("a/0", Map.of("grams", List.of(new Number(new BigDecimal(100)))), Map.of())));
+        assertEquals("{\"things\":[{\"id\":\"a/0\",\"attributes\":{\"grams\":[{\"number\":100}]},\"expanded\":{}}]}",
+                EventJson.write(result));
+    }
 }

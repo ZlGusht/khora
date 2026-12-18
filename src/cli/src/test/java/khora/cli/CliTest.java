@@ -1,0 +1,167 @@
+package khora.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import khora.event.Action.Assert;
+import khora.event.Actor;
+import khora.event.Emitted;
+import khora.event.Event;
+import khora.event.EventId;
+import khora.event.EventJson;
+import khora.event.Identity.Id;
+import khora.event.Identity.Temp;
+import khora.event.Tuple;
+import khora.event.Value.Ref;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class CliTest {
+
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-18T10:00:00Z"), ZoneOffset.UTC);
+    private static final String NOTE = "[[\"_:n\"],[\"_:n\",\"kind\",{\"text\":\"Note\"}]]";
+
+    @TempDir
+    Path dir;
+
+    private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    private final ByteArrayOutputStream err = new ByteArrayOutputStream();
+
+    private Path log() {
+        return dir.resolve("events.jsonl");
+    }
+
+    private Map<String, String> env(boolean withActor) {
+        Map<String, String> env = new HashMap<>();
+        env.put("KHORA_LOG", log().toString());
+        if (withActor) {
+            env.put("KHORA_ACTOR", "tester");
+        }
+        return env;
+    }
+
+    private int run(Map<String, String> env, String... args) {
+        out.reset();
+        err.reset();
+        return new Cli(env, CLOCK, new PrintStream(out, true, StandardCharsets.UTF_8),
+                        new PrintStream(err, true, StandardCharsets.UTF_8))
+                .run(args);
+    }
+
+    private String out() {
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    private String err() {
+        return err.toString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void assertWithoutActorIsRefused() throws IOException {
+        int code = run(env(false), "assert", NOTE);
+
+        assertEquals(2, code);
+        assertTrue(err().contains("KHORA_ACTOR"), err());
+        assertTrue(!Files.exists(log()) || Files.size(log()) == 0);
+    }
+
+    @Test
+    void badJsonIsRefusedPlainly() throws IOException {
+        int code = run(env(true), "assert", "[[\"_:m\"");
+
+        assertEquals(2, code);
+        assertTrue(err().contains("invalid JSON"), err());
+        assertFalse(err().contains("\tat "), err());
+        assertFalse(err().contains("Exception"), err());
+        assertTrue(!Files.exists(log()) || Files.size(log()) == 0);
+    }
+
+    @Test
+    void logPrintsLinesFrom() {
+        assertEquals(0, run(env(true), "assert", NOTE));
+        assertEquals(0, run(env(true), "assert", NOTE));
+
+        assertEquals(0, run(env(false), "log", "--from", "2"));
+
+        String[] lines = out().strip().split("\n");
+        assertEquals(1, lines.length, out());
+        assertTrue(lines[0].startsWith("{"), lines[0]);
+    }
+
+    @Test
+    void assertPrintsIdAndPosition() {
+        assertEquals(0, run(env(true), "assert", NOTE));
+        assertTrue(out().strip().matches("[0-9a-f-]{36} 1"), out());
+        assertEquals(0, run(env(true), "assert", NOTE));
+        assertTrue(out().strip().endsWith(" 2"), out());
+    }
+
+    @Test
+    void unknownTempIsRefused() throws IOException {
+        int code = run(env(true), "assert", "[[\"_:m\",\"contains\",{\"ref\":\"_:x\"}],[\"_:m\"]]");
+
+        assertEquals(2, code);
+        assertTrue(err().contains("_:x"), err());
+        assertTrue(!Files.exists(log()) || Files.size(log()) == 0);
+    }
+
+    @Test
+    void unknownCommandAndFlagAreRefused() {
+        assertEquals(2, run(env(true), "frobnicate"));
+        assertEquals(2, run(env(true)));
+        assertEquals(2, run(env(true), "log", "--nope", "1"));
+        assertEquals(2, run(env(true), "query", "--kind", "Note", "--from", "2026-12-01"));
+    }
+
+    @Test
+    void queryBehindAtLeastIsRefused() {
+        assertEquals(0, run(env(true), "assert", NOTE));
+
+        assertEquals(2, run(env(true), "query", "--kind", "Note", "--at-least", "99"));
+        assertTrue(err().contains("99"), err());
+    }
+
+    @Test
+    void brokenLogExitsOne() throws IOException {
+        Files.writeString(log(), "not json\n");
+
+        assertEquals(1, run(env(false), "log"));
+        assertTrue(err().contains("line 1"), err());
+        assertFalse(err().contains("\tat "), err());
+    }
+
+    @Test
+    void storedIdsAreRefused() throws IOException {
+        assertEquals(2, run(env(true), "assert", "[[\"_:m\"],[\"_:m\",\"contains\",{\"ref\":\"bogus/0\"}]]"));
+        assertTrue(err().contains("bogus/0"), err());
+        assertEquals(2, run(env(true), "assert", "[[\"bogus/0\",\"kind\",{\"text\":\"Note\"}]]"));
+        assertTrue(err().contains("bogus/0"), err());
+        assertTrue(!Files.exists(log()) || Files.size(log()) == 0);
+    }
+
+    @Test
+    void logTheGraphRefusesExitsOne() throws IOException {
+        Event bad = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
+                new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
+                        new Temp("_:m"), Optional.of("contains"), Optional.of(new Ref(new Id("bogus/0"))))))));
+        Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(bad) + "}\n");
+
+        assertEquals(1, run(env(true), "query", "--kind", "Note"));
+        assertTrue(err().contains("bogus/0") || err().contains("_:m"), err());
+        assertFalse(err().contains("\tat "), err());
+    }
+}

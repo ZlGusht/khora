@@ -64,6 +64,27 @@ public final class EventJson {
         return event(node);
     }
 
+    /** The JSON form of a result, {@code {"things": [thing]}}, on one line. */
+    public static String write(Result result) {
+        try {
+            return MAPPER.writeValueAsString(result(result));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("cannot write result", e);
+        }
+    }
+
+    /**
+     * Reads a value from its JSON form; an identity starting with {@code _:} in a ref is a temp.
+     *
+     * @throws IllegalArgumentException when the node is not one of the four value forms
+     */
+    public static Value readValue(JsonNode node) {
+        if (!node.isObject()) {
+            throw new IllegalArgumentException("value must be an object: " + node);
+        }
+        return value(node);
+    }
+
     // ---- write ----
 
     private static ObjectNode event(Event event) {
