@@ -39,12 +39,16 @@ import khora.event.Value.Text;
  */
 public final class EventJson {
 
-    private static final ObjectMapper MAPPER = JsonMapper.builder()
-            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
-            .build();
+    private static final ObjectMapper MAPPER = mapperBuilder().build();
 
     private EventJson() {}
+
+    /** A mapper builder with the number handling of the event form, so numbers keep their exact digits. */
+    public static JsonMapper.Builder mapperBuilder() {
+        return JsonMapper.builder()
+                .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES);
+    }
 
     public static String write(Event event) {
         try {
