@@ -1,6 +1,8 @@
 package khora.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -13,6 +15,7 @@ import khora.event.Action.Read;
 import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
 import khora.event.Query.ByKind;
+import khora.event.Query.RelatedTo;
 import khora.event.Result.Thing;
 import khora.event.Value.InstantValue;
 import khora.event.Value.Number;
@@ -79,5 +82,71 @@ class EventJsonTest {
         Result result = new Result(List.of(new Thing("a/0", Map.of("grams", List.of(new Number(new BigDecimal(100)))), Map.of())));
         assertEquals("{\"things\":[{\"id\":\"a/0\",\"attributes\":{\"grams\":[{\"number\":100}]},\"expanded\":{}}]}",
                 EventJson.write(result));
+    }
+
+    private static Event eventOf(Action action) {
+        return new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
+                new Emitted(new Actor("user:ic", Optional.empty()), action));
+    }
+
+    @Test
+    void relatedToRoundTrips() {
+        Event event = eventOf(new Read(new RelatedTo(EventId.next() + "/4", "contains")));
+
+        assertEquals(event, EventJson.read(EventJson.write(event)));
+    }
+
+    @Test
+    void byKindWithoutOptionalsRoundTrips() {
+        Event event = eventOf(new Read(new ByKind("Meal", Optional.empty(), Optional.empty(), Optional.empty())));
+        String json = EventJson.write(event);
+
+        assertEquals("{\"byKind\":{\"kind\":\"Meal\"}}",
+                json.substring(json.indexOf("{\"byKind\""), json.indexOf("}}") + 2));
+        assertEquals(event, EventJson.read(json));
+    }
+
+    @Test
+    void emptyResultAndThingWithoutAttributesRoundTrip() {
+        Event empty = eventOf(new Answer(new Result(List.of())));
+        Event bare = eventOf(new Answer(new Result(List.of(new Thing("a/0", Map.of(), Map.of())))));
+
+        assertEquals(empty, EventJson.read(EventJson.write(empty)));
+        assertEquals(bare, EventJson.read(EventJson.write(bare)));
+    }
+
+    private static String validJson() {
+        return EventJson.write(eventOf(new Assert(List.of(
+                new Tuple(new Temp("_:x"), Optional.of("grams"), Optional.of(new Number(new BigDecimal("5"))))))));
+    }
+
+    private static void assertRefused(String json, String... named) {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> EventJson.read(json));
+        for (String n : named) {
+            assertTrue(e.getMessage().contains(n), "message should name " + n + ": " + e.getMessage());
+        }
+    }
+
+    @Test
+    void readRefusesInvalidJson() {
+        assertRefused("{\"id\": ", "not valid JSON");
+    }
+
+    @Test
+    void readRefusesUnknownActionKey() {
+        assertRefused(validJson().replace("\"assert\":", "\"delete\":"),
+                "action must be assert, read or answer", "\"delete\"");
+    }
+
+    @Test
+    void readRefusesMissingRequiredField() {
+        assertRefused(validJson().replace("\"body\":", "\"bodyx\":"), "missing \"body\"");
+        assertRefused(validJson().replace("\"identity\":", "\"ident\":"), "missing \"identity\"");
+    }
+
+    @Test
+    void readRefusesNonNumericNumber() {
+        assertRefused(validJson().replace("\"number\":5", "\"number\":\"five\""),
+                "number must be a JSON number", "\"five\"");
     }
 }
