@@ -129,4 +129,22 @@ class KhoraTest {
         engine.register(khora, 1);
         assertThrows(IllegalStateException.class, () -> khora.query(Q, 0));
     }
+
+    @Test
+    void successiveQueriesEachGetTheirOwnAnswer() {
+        start();
+        Receipt first = khora.assertTuples(note(), Optional.empty());
+        khora.event.Result one = khora.query(Q, first.position());
+        Receipt second = khora.assertTuples(note(), Optional.empty());
+        khora.event.Result two = khora.query(Q, second.position());
+
+        assertEquals(1, one.things().size());
+        assertEquals(2, two.things().size());
+        List<LoggedEvent> events = log.readFrom(1);
+        // assert, read, answer, assert, read, answer
+        assertEquals(6, events.size());
+        assertEquals(Optional.of(events.get(4).event().id()), events.get(5).event().trigger());
+        assertEquals(two, assertInstanceOf(Answer.class, events.get(5).event().body().action()).result());
+        assertEquals(one, assertInstanceOf(Answer.class, events.get(2).event().body().action()).result());
+    }
 }

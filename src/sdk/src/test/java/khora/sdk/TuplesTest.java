@@ -50,4 +50,33 @@ class TuplesTest {
                 () -> new Tuples().create("_:n").set("_:n", "retracted", new Text("true")).build());
         assertTrue(e.getMessage().contains("retracted"), e.getMessage());
     }
+
+    @Test
+    void tempCreatedTwiceIsRefused() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> new Tuples().create("_:x").create("_:x").build());
+        assertTrue(e.getMessage().contains("created twice"), e.getMessage());
+        assertTrue(e.getMessage().contains("_:x"), e.getMessage());
+    }
+
+    @Test
+    void tempNameWithoutPrefixIsRefused() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> new Tuples().create("meal").build());
+        assertTrue(e.getMessage().contains("_:"), e.getMessage());
+        assertTrue(e.getMessage().contains("meal"), e.getMessage());
+    }
+
+    @Test
+    void refToACreatedTempBuilds() {
+        List<Tuple> tuples = new Tuples()
+                .create("_:meal")
+                .create("_:oats")
+                .set("_:meal", "contains", new Ref(new Temp("_:oats")))
+                .build();
+
+        assertEquals(3, tuples.size());
+        assertEquals(new Tuple(new Temp("_:meal"), Optional.of("contains"), Optional.of(new Ref(new Temp("_:oats")))),
+                tuples.get(2));
+    }
 }
