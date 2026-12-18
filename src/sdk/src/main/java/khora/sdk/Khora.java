@@ -31,7 +31,6 @@ public final class Khora implements Surface {
 
     private final Engine engine;
     private final Actor actor;
-    private final Clock clock;
 
     /** The id of the Read a running query waits on; null when none is running. */
     private EventId waitingOn;
@@ -54,7 +53,6 @@ public final class Khora implements Surface {
     public Khora(Engine engine, Actor actor, Clock clock, LongSupplier appliedPosition) {
         this.engine = engine;
         this.actor = actor;
-        this.clock = clock;
         this.appliedPosition = appliedPosition;
     }
 
@@ -65,7 +63,7 @@ public final class Khora implements Surface {
                 Optional.empty(),
                 Optional.empty(),
                 occurred,
-                new Emitted(actor, new Action.Assert(List.copyOf(tuples)))));
+                new Emitted(actor, new Action.Assert(tuples))));
         return new Receipt(logged.event().id(), logged.position());
     }
 
@@ -85,7 +83,6 @@ public final class Khora implements Surface {
         }
         EventId read = EventId.next();
         waitingOn = read;
-        answer = null;
         try {
             engine.emit(this, new Event(
                     read, Optional.empty(), Optional.empty(), Optional.empty(), new Emitted(actor, new Action.Read(q))));
@@ -103,7 +100,6 @@ public final class Khora implements Surface {
     public void receive(LoggedEvent e, Delivery d) {
         Event event = e.event();
         if (waitingOn != null
-                && answer == null
                 && event.body().action() instanceof Answer a
                 && event.trigger().equals(Optional.of(waitingOn))) {
             answer = a.result();
