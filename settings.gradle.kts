@@ -17,3 +17,6 @@ project(":engine").projectDir = file("src/engine")
 
 include(":log-file")
 project(":log-file").projectDir = file("src/log-file")
+
+include(":graph")
+project(":graph").projectDir = file("src/graph")
