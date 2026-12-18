@@ -11,3 +11,6 @@ rootProject.name = "khora"
 
 include(":event")
 project(":event").projectDir = file("src/event")
+
+include(":engine")
+project(":engine").projectDir = file("src/engine")
