@@ -91,6 +91,24 @@ class DemoTest {
         assertEquals(List.of(), MealAccessor.open(log, CLOCK).meals(LocalDate.of(2026, 12, 15)).things());
     }
 
+    @Test
+    void coreSystemIsQueryable() {
+        Path log = dir.resolve("events.jsonl");
+        assertEquals(0, cli(log, "query", "--type", "Container"), err());
+        String text = out();
+        List<String> labels = List.of("Khora engine", "Event log", "Graph datastore", "CLI", "SDK",
+                "Core ontology", "Scope", "External sources");
+        List<String> cards = List.of(text.strip().split("\n\n"));
+        assertEquals(labels.size(), cards.size(), text);
+        for (String label : labels) {
+            assertEquals(1, cards.stream().filter(c -> c.contains("label: " + label + "\n")
+                    || c.endsWith("label: " + label)).count(), label + "\n" + text);
+        }
+        for (String card : cards) {
+            assertTrue(card.contains("part_of: Khora ("), card);
+        }
+    }
+
     private static Tuple create(String temp) {
         return new Tuple(new Temp(temp), Optional.empty(), Optional.empty());
     }

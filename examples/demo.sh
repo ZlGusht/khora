@@ -35,10 +35,14 @@ refused() {
 
 echo "log: $KHORA_LOG (empty)"
 
-# 1. The first command on an empty log seeds the core ontology as line 1; the scope Core is in it.
+# 1. The first command on an empty log seeds the core ontology as line 1; the scopes Core and Khora are in it
+# (Khora is a System, and System is subClassOf Scope).
 step "1. the core seed"
 show "khora query --type Scope"
 "$KHORA" query --type Scope || exit 1
+# The core system's own entities are data in the seed: the Khora system and its eight containers.
+show "khora query --type Container"
+"$KHORA" query --type Container || exit 1
 show "khora log | head -1   (cut at 160 characters)"
 "$KHORA" log | head -1 | cut -c1-160
 
