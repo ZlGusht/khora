@@ -318,6 +318,17 @@ class GraphTest {
     }
 
     @Test
+    void classesNamedListsEveryClassWithTheLabel() {
+        Event again = assertOf(List.of(
+                create("_:Meal"), tuple("_:Meal", "type", ref(Core.CLASS)), tuple("_:Meal", "label", new Text("Meal"))));
+        graph.apply(again);
+
+        assertEquals(List.of(MEAL, again.id() + "/0"), graph.classesNamed("Meal"));
+        assertEquals(List.of(), graph.classesNamed("Nope"));
+        assertEquals(List.of(), graph.classesNamed("Core"));
+    }
+
+    @Test
     void scopeNamedRefusesAmbiguousLabel() {
         Event e = assertOf(List.of(
                 create("_:a"), tuple("_:a", "type", ref(Core.SCOPE)), tuple("_:a", "label", new Text("Home")),

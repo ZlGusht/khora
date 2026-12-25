@@ -1,0 +1,17 @@
+[
+ ["_:Base"],
+ ["_:Base", "type", {"class": "Scope"}],
+ ["_:Base", "label", {"text": "Base"}],
+
+ ["_:Thing"],
+ ["_:Thing", "type", {"class": "Class"}],
+ ["_:Thing", "label", {"text": "Thing"}],
+ ["_:Thing", "member_of", {"ref": "_:Base"}],
+
+ ["_:note"],
+ ["_:note", "type", {"class": "Property"}],
+ ["_:note", "label", {"text": "note"}],
+ ["_:note", "domain", {"ref": "_:Thing"}],
+ ["_:note", "range", {"class": "Text"}],
+ ["_:note", "member_of", {"ref": "_:Base"}]
+]

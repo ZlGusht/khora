@@ -213,6 +213,11 @@ public final class Graph implements OntologyView {
         return named(label, Core.CLASS, "class");
     }
 
+    @Override
+    public List<String> classesNamed(String label) {
+        return labelled(label).stream().filter(id -> isA(id, Core.CLASS)).toList();
+    }
+
     /**
      * The scope whose live {@code label} is {@code label}.
      *

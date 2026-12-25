@@ -1,0 +1,40 @@
+[
+ ["_:Nutrition"],
+ ["_:Nutrition", "type", {"class": "Scope"}],
+ ["_:Nutrition", "label", {"text": "Nutrition"}],
+
+ ["_:Meal"],
+ ["_:Meal", "type", {"class": "Class"}],
+ ["_:Meal", "label", {"text": "Meal"}],
+ ["_:Meal", "subClassOf", {"class": "Occurrence"}],
+ ["_:Meal", "member_of", {"ref": "_:Nutrition"}],
+
+ ["_:Product"],
+ ["_:Product", "type", {"class": "Class"}],
+ ["_:Product", "label", {"text": "Product"}],
+ ["_:Product", "subClassOf", {"class": "Object"}],
+ ["_:Product", "member_of", {"ref": "_:Nutrition"}],
+
+ ["_:eaten_at"],
+ ["_:eaten_at", "type", {"class": "Property"}],
+ ["_:eaten_at", "label", {"text": "eaten_at"}],
+ ["_:eaten_at", "domain", {"ref": "_:Meal"}],
+ ["_:eaten_at", "range", {"class": "Instant"}],
+ ["_:eaten_at", "maxCount", {"number": 1}],
+ ["_:eaten_at", "member_of", {"ref": "_:Nutrition"}],
+
+ ["_:grams"],
+ ["_:grams", "type", {"class": "Property"}],
+ ["_:grams", "label", {"text": "grams"}],
+ ["_:grams", "domain", {"ref": "_:Meal"}],
+ ["_:grams", "range", {"class": "Number"}],
+ ["_:grams", "maxCount", {"number": 1}],
+ ["_:grams", "member_of", {"ref": "_:Nutrition"}],
+
+ ["_:contains"],
+ ["_:contains", "type", {"class": "Property"}],
+ ["_:contains", "label", {"text": "contains"}],
+ ["_:contains", "domain", {"ref": "_:Meal"}],
+ ["_:contains", "range", {"ref": "_:Product"}],
+ ["_:contains", "member_of", {"ref": "_:Nutrition"}]
+]

@@ -39,4 +39,7 @@ public interface OntologyView {
 
     /** The thing's live {@code label}, if it has one. */
     Optional<String> labelOf(String id);
+
+    /** The ids of the Classes whose live {@code label} is {@code label}, in assert order. */
+    List<String> classesNamed(String label);
 }

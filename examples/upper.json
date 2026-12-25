@@ -1,0 +1,20 @@
+[
+ ["_:Upper"],
+ ["_:Upper", "type", {"class": "Scope"}],
+ ["_:Upper", "label", {"text": "Upper"}],
+
+ ["_:Object"],
+ ["_:Object", "type", {"class": "Class"}],
+ ["_:Object", "label", {"text": "Object"}],
+ ["_:Object", "member_of", {"ref": "_:Upper"}],
+
+ ["_:Occurrence"],
+ ["_:Occurrence", "type", {"class": "Class"}],
+ ["_:Occurrence", "label", {"text": "Occurrence"}],
+ ["_:Occurrence", "member_of", {"ref": "_:Upper"}],
+
+ ["_:Process"],
+ ["_:Process", "type", {"class": "Class"}],
+ ["_:Process", "label", {"text": "Process"}],
+ ["_:Process", "member_of", {"ref": "_:Upper"}]
+]

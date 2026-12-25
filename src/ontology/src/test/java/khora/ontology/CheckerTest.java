@@ -376,6 +376,15 @@ class CheckerTest {
         }
 
         @Override
+        public List<String> classesNamed(String label) {
+            return things.stream()
+                    .filter(id -> typesOf(id).stream().anyMatch(t -> superClassesOf(t).contains(Core.CLASS)))
+                    .filter(id -> values(id, Core.LABEL).contains(new Value.Text(label)))
+                    .sorted()
+                    .toList();
+        }
+
+        @Override
         public Optional<StatementRef> statementSubject(String statementId) {
             return Optional.ofNullable(live().get(statementId)).map(s -> new StatementRef(s.subject(), s.attribute()));
         }

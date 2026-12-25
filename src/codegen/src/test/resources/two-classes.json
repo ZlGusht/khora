@@ -1,0 +1,45 @@
+[
+ ["_:Test"],
+ ["_:Test", "type", {"class": "Scope"}],
+ ["_:Test", "label", {"text": "Test"}],
+
+ ["_:Meal"],
+ ["_:Meal", "type", {"class": "Class"}],
+ ["_:Meal", "label", {"text": "Meal"}],
+ ["_:Meal", "subClassOf", {"class": "Thing"}],
+ ["_:Meal", "member_of", {"ref": "_:Test"}],
+
+ ["_:Box"],
+ ["_:Box", "type", {"class": "Class"}],
+ ["_:Box", "label", {"text": "Box"}],
+ ["_:Box", "member_of", {"ref": "_:Test"}],
+
+ ["_:grams"],
+ ["_:grams", "type", {"class": "Property"}],
+ ["_:grams", "label", {"text": "grams"}],
+ ["_:grams", "domain", {"ref": "_:Meal"}],
+ ["_:grams", "range", {"class": "Number"}],
+ ["_:grams", "maxCount", {"number": 1}],
+ ["_:grams", "member_of", {"ref": "_:Test"}],
+
+ ["_:eaten_at"],
+ ["_:eaten_at", "type", {"class": "Property"}],
+ ["_:eaten_at", "label", {"text": "eaten_at"}],
+ ["_:eaten_at", "domain", {"ref": "_:Meal"}],
+ ["_:eaten_at", "range", {"class": "Instant"}],
+ ["_:eaten_at", "member_of", {"ref": "_:Test"}],
+
+ ["_:packed_in"],
+ ["_:packed_in", "type", {"class": "Property"}],
+ ["_:packed_in", "label", {"text": "packed_in"}],
+ ["_:packed_in", "domain", {"ref": "_:Meal"}],
+ ["_:packed_in", "range", {"ref": "_:Box"}],
+ ["_:packed_in", "member_of", {"ref": "_:Test"}],
+
+ ["_:weight"],
+ ["_:weight", "type", {"class": "Property"}],
+ ["_:weight", "label", {"text": "weight"}],
+ ["_:weight", "domain", {"ref": "_:Box"}],
+ ["_:weight", "range", {"class": "Number"}],
+ ["_:weight", "member_of", {"ref": "_:Test"}]
+]

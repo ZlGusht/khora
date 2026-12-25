@@ -1,0 +1,6 @@
+[
+ ["_:Meal"],
+ ["_:Meal", "type", {"class": "Class"}],
+ ["_:Meal", "label", {"text": "Meal"}],
+ ["_:Meal", "subClassOf", {"class": "Nowhere"}]
+]

@@ -29,3 +29,10 @@ project(":cli").projectDir = file("src/cli")
 
 include(":ontology")
 project(":ontology").projectDir = file("src/ontology")
+
+include(":codegen")
+project(":codegen").projectDir = file("src/codegen")
+
+// Content outside the core: the core modules never depend on it.
+include(":examples:nutrition")
+project(":examples:nutrition").projectDir = file("examples/nutrition")
