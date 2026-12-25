@@ -45,7 +45,7 @@ import khora.sdk.Tuples;
  * after it, and act; {@code log} only reads the file.
  *
  * <p>Exit codes: 0 success; 2 a user error (missing environment, bad input, refused tuples, unknown
- * stored ids, a log path that cannot be opened, a Disposable log, the graph behind
+ * stored ids, an unknown or ambiguous label, a log path that cannot be opened, a Disposable log, the graph behind
  * {@code --at-least}); 1 a broken log (a malformed line, or the log file failing to read or write).
  * An assert the graph skips anyway is not an error: {@code assert} warns about it on stderr.
  */
@@ -75,7 +75,7 @@ public final class Cli {
               0  success
               2  a user error: bad input, refused tuples, missing KHORA_ACTOR, an unusable KHORA_LOG,
                  a log not started by the core seed (Disposable log: delete it), an unknown stored id,
-                 an ambiguous label, the graph behind --at-least
+                 an unknown or ambiguous label, the graph behind --at-least
               1  a broken log: a malformed line, or the file failing to read or write""";
 
     static final String HELP_HINT = "run \"khora help\" for usage";
@@ -130,7 +130,7 @@ public final class Cli {
             return 2;
         } catch (UserError e) {
             err.println("khora: " + e.getMessage());
-            err.println(USAGE);
+            err.println(HELP_HINT);
             return 2;
         } catch (LogFormatException | UncheckedIOException e) {
             err.println("khora: broken log " + logPath() + ": " + e.getMessage());
@@ -361,17 +361,18 @@ public final class Cli {
     }
 
     /**
-     * The query with its class and scope labels resolved to the stored ids. A label nothing has
-     * keeps the label, which names no stored thing, so the query finds nothing. An ambiguous label
-     * is a user error naming every id that has it.
+     * The query with its class and scope labels resolved to the stored ids. A label nothing has is a
+     * user error, and so is an ambiguous label, naming every id that has it.
      */
     private static Query resolve(Query query, Graph graph) {
         if (!(query instanceof Query.ByType b)) {
             return query;
         }
         try {
-            String classId = graph.classNamed(b.classId()).orElse(b.classId());
-            Optional<String> scopeId = b.scopeId().map(s -> graph.scopeNamed(s).orElse(s));
+            String classId = graph.classNamed(b.classId())
+                    .orElseThrow(() -> new UserError("no class has the label " + b.classId()));
+            Optional<String> scopeId = b.scopeId().map(s -> graph.scopeNamed(s)
+                    .orElseThrow(() -> new UserError("no scope has the label " + s)));
             return new Query.ByType(classId, scopeId, b.timeAttribute(), b.from(), b.to());
         } catch (IllegalArgumentException e) {
             throw new UserError(e.getMessage());

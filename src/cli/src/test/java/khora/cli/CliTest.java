@@ -371,9 +371,71 @@ class CliTest {
 
     @Test
     void queryWithNoMatchesSaysNothingFound() {
+        loadOntology();
         assertEquals(0, run(env(true), "query", "--type", "Note"), err());
 
         assertEquals("nothing found", out().strip());
+    }
+
+    @Test
+    void aClassLabelNothingHasIsAUserError() throws IOException {
+        assertEquals(2, run(env(true), "query", "--type", "Nope"));
+
+        assertTrue(err().contains("khora: no class has the label Nope"), err());
+        assertEquals("", out());
+        assertOnlySeed();
+    }
+
+    @Test
+    void aScopeLabelNothingHasIsAUserError() throws IOException {
+        loadOntology();
+        long before = lines();
+
+        assertEquals(2, run(env(true), "query", "--type", "Note", "--scope", "Nope"));
+
+        assertTrue(err().contains("khora: no scope has the label Nope"), err());
+        assertEquals("", out());
+        assertEquals(before, lines());
+    }
+
+    @Test
+    void aUserErrorPointsToHelpInsteadOfPrintingUsage() {
+        assertEquals(2, run(env(true), "query", "--kind", "Note"));
+
+        assertTrue(err().contains("khora: unknown flag: --kind"), err());
+        assertTrue(err().contains(Cli.HELP_HINT), err());
+        assertFalse(err().contains("usage:"), err());
+    }
+
+    /** The README's example, as it stands there: the ontology file, then a note. */
+    @Test
+    void theReadmeExampleIsAccepted() throws IOException {
+        Path notes = dir.resolve("notes.json");
+        Files.writeString(notes, """
+                [["_:Notes"], ["_:Notes", "type", {"class": "Scope"}], ["_:Notes", "label", {"text": "Notes"}],
+                 ["_:Note"], ["_:Note", "type", {"class": "Class"}], ["_:Note", "label", {"text": "Note"}],
+                 ["_:Note", "member_of", {"ref": "_:Notes"}],
+                 ["_:title"], ["_:title", "type", {"class": "Property"}], ["_:title", "label", {"text": "title"}],
+                 ["_:title", "domain", {"ref": "_:Note"}], ["_:title", "range", {"class": "Text"}],
+                 ["_:title", "member_of", {"ref": "_:Notes"}]]
+                """);
+        assertEquals(0, run(env(true), "assert", "--file", notes.toString()), err());
+        assertEquals(0, run(env(true), "assert",
+                "[[\"_:n\"], [\"_:n\", \"type\", {\"class\": \"Note\"}], [\"_:n\", \"title\", {\"text\": \"Hi\"}]]"),
+                err());
+        assertEquals(0, run(env(true), "query", "--type", "Note", "--scope", "Notes"), err());
+        assertEquals("nothing found", out().strip());
+        assertEquals(0, run(env(true), "query", "--type", "Note"), err());
+        assertTrue(out().contains("title: Hi"), out());
+    }
+
+    @Test
+    void aClassWithoutMemberOfIsRefused() throws IOException {
+        assertEquals(2, run(env(true), "assert",
+                "[[\"_:Note\"], [\"_:Note\", \"type\", {\"class\": \"Class\"}], [\"_:Note\", \"label\", {\"text\": \"Note\"}]]"));
+
+        assertTrue(err().contains("assert refused: tuple 0: class or property _:Note needs one member_of"), err());
+        assertOnlySeed();
     }
 
     @Test
@@ -474,7 +536,7 @@ class CliTest {
         assertEquals("", out());
         assertEquals("", err());
 
-        assertEquals(0, run(env(true), "query", "--type", "Note", "--json"), err());
+        assertEquals(0, run(env(true), "query", "--type", "Person", "--json"), err());
         assertEquals("{\"things\":[]}", out().strip());
     }
 
