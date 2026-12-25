@@ -154,7 +154,8 @@ public final class Cli {
         Actor actor = actor();
         Result result;
         try {
-            result = open(actor).khora().query(query, atLeast);
+            Run run = open(actor);
+            result = run.khora().query(resolve(query, run.graph()), atLeast);
         } catch (IllegalStateException e) {
             throw new UserError(e.getMessage());
         }
@@ -299,7 +300,26 @@ public final class Cli {
         if ((from.isPresent() || to.isPresent()) && timeAttribute.isEmpty()) {
             throw new UserError("--from and --to need --time-attr");
         }
-        return new Query.ByKind(flags.get("--kind"), timeAttribute, from, to);
+        // The class label stands in the id slot until resolve swaps in the stored class id.
+        return new Query.ByType(flags.get("--kind"), Optional.empty(), timeAttribute, from, to);
+    }
+
+    /**
+     * The query with its class label resolved to the stored class id. A label no class has keeps
+     * the label, which names no stored thing, so the query finds nothing. An ambiguous label is a
+     * user error.
+     */
+    private static Query resolve(Query query, Graph graph) {
+        if (!(query instanceof Query.ByType b)) {
+            return query;
+        }
+        String classId;
+        try {
+            classId = graph.classNamed(b.classId()).orElse(b.classId());
+        } catch (IllegalArgumentException e) {
+            throw new UserError(e.getMessage());
+        }
+        return new Query.ByType(classId, b.scopeId(), b.timeAttribute(), b.from(), b.to());
     }
 
     /** The start of the day {@code date} in the clock's zone. */

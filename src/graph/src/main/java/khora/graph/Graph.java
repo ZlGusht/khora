@@ -1,7 +1,9 @@
 package khora.graph;
 
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -16,7 +18,7 @@ import khora.event.Identity;
 import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
 import khora.event.Query;
-import khora.event.Query.ByKind;
+import khora.event.Query.ByType;
 import khora.event.Query.RelatedTo;
 import khora.event.Result;
 import khora.event.Result.Thing;
@@ -25,19 +27,24 @@ import khora.event.Value;
 import khora.event.Value.InstantValue;
 import khora.event.Value.Ref;
 import khora.event.Value.Text;
+import khora.ontology.Checker;
+import khora.ontology.Core;
+import khora.ontology.OntologyView;
+import khora.ontology.StatementRef;
 
 /**
- * An in-memory graph of things and statements, built from asserts. It knows no domain words: only
- * {@code kind}, which it indexes, and {@code retracted}, which hides a statement.
+ * An in-memory graph of things and statements, built from asserts. It knows no domain words, only
+ * the core words: {@code type}, {@code subClassOf} and {@code member_of} answer queries, the core
+ * words answer the {@link OntologyView}, and {@code retracted} hides a statement. A retracted
+ * statement counts nowhere: not in queries, the view, or the expansion.
  *
  * <p>In an assert with id {@code E}, the tuple at 0-based index {@code n} gets the id {@code E/n}: a
  * tuple with empty attribute and value creates the thing named by its {@code Temp} identity, every
  * other tuple is a statement. Temp names, as identities or in refs, resolve within that one assert.
  */
-public final class Graph {
+public final class Graph implements OntologyView {
 
-    static final String KIND = "kind";
-    static final String RETRACTED = "retracted";
+    static final String RETRACTED = Checker.RETRACTED;
 
     /** One statement: thing {@code subject} has {@code value} under {@code attribute}. Refs hold an {@code Id}. */
     private record Statement(String id, String subject, String attribute, Value value) {}
@@ -48,8 +55,11 @@ public final class Graph {
     private final Map<String, Statement> statements = new HashMap<>();
     private final Set<String> retracted = new HashSet<>();
 
-    /** Kind to the ids of the non-retracted {@code kind} statements naming it, in assert order. */
-    private final Map<String, Set<String>> byKind = new HashMap<>();
+    /** The ids of the non-retracted {@code type} statements whose value is a ref, in assert order. */
+    private final Set<String> typeStatements = new LinkedHashSet<>();
+
+    /** Label text to the ids of the non-retracted {@code label} statements with it, in assert order. */
+    private final Map<String, Set<String>> byLabel = new HashMap<>();
 
     /**
      * Adds the assert's things and statements, and applies its retractions. Checks the whole assert
@@ -107,15 +117,18 @@ public final class Graph {
         for (Statement s : added) {
             statements.put(s.id(), s);
             things.get(s.subject()).add(s.id());
-            if (s.attribute().equals(KIND) && s.value() instanceof Text kind) {
-                byKind.computeIfAbsent(kind.v(), k -> new LinkedHashSet<>()).add(s.id());
+            if (s.attribute().equals(Core.TYPE) && s.value() instanceof Ref) {
+                typeStatements.add(s.id());
+            } else if (s.attribute().equals(Core.LABEL) && s.value() instanceof Text(String label)) {
+                byLabel.computeIfAbsent(label, k -> new LinkedHashSet<>()).add(s.id());
             }
         }
         for (String id : retracting) {
             retracted.add(id);
+            typeStatements.remove(id);
             Statement s = statements.get(id);
-            if (s.attribute().equals(KIND) && s.value() instanceof Text kind) {
-                byKind.getOrDefault(kind.v(), Set.of()).remove(id);
+            if (s.attribute().equals(Core.LABEL) && s.value() instanceof Text(String label)) {
+                byLabel.getOrDefault(label, Set.of()).remove(id);
             }
         }
     }
@@ -133,17 +146,29 @@ public final class Graph {
     /** The things the query matches, each with its non-retracted attributes and its refs expanded one level. */
     public Result query(Query q) {
         Set<String> ids = switch (q) {
-            case ByKind b -> byKind(b);
+            case ByType b -> byType(b);
             case RelatedTo r -> relatedTo(r);
         };
         return new Result(ids.stream().map(id -> thing(id, true)).toList());
     }
 
-    private Set<String> byKind(ByKind q) {
+    /**
+     * The things with a live type whose classes include the query's class, in the order of their
+     * type statements, then filtered by scope and time range.
+     */
+    private Set<String> byType(ByType q) {
+        Map<String, Boolean> under = new HashMap<>();
+        Ref scope = q.scopeId().map(id -> new Ref(new Id(id))).orElse(null);
         Set<String> ids = new LinkedHashSet<>();
-        for (String statementId : byKind.getOrDefault(q.kind(), Set.of())) {
-            String thing = statements.get(statementId).subject();
-            if (q.timeAttribute().isEmpty() || inRange(thing, q.timeAttribute().get(), q.from(), q.to())) {
+        for (String statementId : typeStatements) {
+            Statement s = statements.get(statementId);
+            if (!(s.value() instanceof Ref(Id(String type)))
+                    || !under.computeIfAbsent(type, t -> superClassesOf(t).contains(q.classId()))) {
+                continue;
+            }
+            String thing = s.subject();
+            if ((scope == null || live(thing, Core.MEMBER_OF).contains(scope))
+                    && (q.timeAttribute().isEmpty() || inRange(thing, q.timeAttribute().get(), q.from(), q.to()))) {
                 ids.add(thing);
             }
         }
@@ -158,15 +183,7 @@ public final class Graph {
     }
 
     private Set<String> relatedTo(RelatedTo q) {
-        Set<String> ids = new LinkedHashSet<>();
-        if (things.containsKey(q.thingId())) {
-            for (Value v : live(q.thingId(), q.attribute())) {
-                if (v instanceof Ref(Id(String target))) {
-                    ids.add(target);
-                }
-            }
-        }
-        return ids;
+        return refs(q.thingId(), q.attribute());
     }
 
     /** The non-retracted values the thing has under the attribute. */
@@ -182,6 +199,134 @@ public final class Graph {
                 .filter(id -> !retracted.contains(id))
                 .map(statements::get)
                 .toList();
+    }
+
+    // ---- names ----
+
+    /**
+     * The class whose live {@code label} is {@code label}: a thing with Class among the classes of
+     * its types (so a Datatype too).
+     *
+     * @throws IllegalArgumentException naming every matching id, when more than one class has the label
+     */
+    public Optional<String> classNamed(String label) {
+        return named(label, Core.CLASS, "class");
+    }
+
+    /**
+     * The scope whose live {@code label} is {@code label}.
+     *
+     * @throws IllegalArgumentException naming every matching id, when more than one scope has the label
+     */
+    public Optional<String> scopeNamed(String label) {
+        return named(label, Core.SCOPE, "scope");
+    }
+
+    private Optional<String> named(String label, String cls, String what) {
+        List<String> found = labelled(label).stream().filter(id -> isA(id, cls)).toList();
+        if (found.size() > 1) {
+            throw new IllegalArgumentException("ambiguous " + what + " label " + label + ": " + String.join(", ", found));
+        }
+        return found.stream().findFirst();
+    }
+
+    /** The things with a live {@code label} equal to {@code label}, each once, in assert order. */
+    private List<String> labelled(String label) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (String statementId : byLabel.getOrDefault(label, Set.of())) {
+            ids.add(statements.get(statementId).subject());
+        }
+        return List.copyOf(ids);
+    }
+
+    /** Whether {@code cls} is among the classes of the thing's live types. */
+    private boolean isA(String thing, String cls) {
+        return typesOf(thing).stream().anyMatch(t -> superClassesOf(t).contains(cls));
+    }
+
+    // ---- OntologyView ----
+
+    @Override
+    public Set<String> typesOf(String thingId) {
+        return refs(thingId, Core.TYPE);
+    }
+
+    @Override
+    public Set<String> superClassesOf(String classId) {
+        Set<String> out = new LinkedHashSet<>();
+        Deque<String> todo = new ArrayDeque<>(List.of(classId));
+        while (!todo.isEmpty()) {
+            String c = todo.pop();
+            if (out.add(c)) {
+                todo.addAll(refs(c, Core.SUB_CLASS_OF));
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public List<String> propertiesNamed(String label) {
+        return labelled(label).stream().filter(id -> isA(id, Core.PROPERTY)).toList();
+    }
+
+    @Override
+    public Optional<String> domainOf(String propertyId) {
+        return refs(propertyId, Core.DOMAIN).stream().findFirst();
+    }
+
+    @Override
+    public Optional<String> rangeOf(String propertyId) {
+        return refs(propertyId, Core.RANGE).stream().findFirst();
+    }
+
+    @Override
+    public Optional<Integer> maxCountOf(String propertyId) {
+        return liveOrNone(propertyId, Core.MAX_COUNT).stream()
+                .filter(v -> v instanceof Value.Number)
+                .map(v -> ((Value.Number) v).v().intValue())
+                .findFirst();
+    }
+
+    @Override
+    public int liveCount(String thingId, String attribute) {
+        return liveOrNone(thingId, attribute).size();
+    }
+
+    @Override
+    public boolean isThing(String id) {
+        return hasThing(id);
+    }
+
+    @Override
+    public Optional<StatementRef> statementSubject(String statementId) {
+        Statement s = statements.get(statementId);
+        return s == null || retracted.contains(statementId)
+                ? Optional.empty()
+                : Optional.of(new StatementRef(s.subject(), s.attribute()));
+    }
+
+    @Override
+    public Optional<String> labelOf(String id) {
+        return liveOrNone(id, Core.LABEL).stream()
+                .filter(v -> v instanceof Text)
+                .map(v -> ((Text) v).v())
+                .findFirst();
+    }
+
+    /** The ids the thing's live ref values under the attribute point to; none for an unknown thing. */
+    private Set<String> refs(String thing, String attribute) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (Value v : liveOrNone(thing, attribute)) {
+            if (v instanceof Ref(Id(String target))) {
+                ids.add(target);
+            }
+        }
+        return ids;
+    }
+
+    /** {@link #live}, or no values for an unknown thing. */
+    private List<Value> liveOrNone(String thing, String attribute) {
+        return things.containsKey(thing) ? live(thing, attribute) : List.of();
     }
 
     private Thing thing(String id, boolean expand) {

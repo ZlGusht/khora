@@ -14,7 +14,7 @@ import khora.event.Action.Assert;
 import khora.event.Action.Read;
 import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
-import khora.event.Query.ByKind;
+import khora.event.Query.ByType;
 import khora.event.Query.RelatedTo;
 import khora.event.Result.Thing;
 import khora.event.Value.InstantValue;
@@ -41,7 +41,8 @@ class EventJsonTest {
                 new Tuple(new Temp("_:meal"), Optional.of("eaten_at"), Optional.of(new InstantValue(FROM))),
                 new Tuple(new Id(product), Optional.of("in_meal"), Optional.of(new Ref(new Temp("_:meal")))),
                 new Tuple(new Temp("_:meal"), Optional.of("same_as"), Optional.of(new Ref(new Id(meal))))));
-        Read read = new Read(new ByKind("Meal", Optional.of("eaten_at"), Optional.of(FROM), Optional.of(TO)));
+        Read read = new Read(new ByType(
+                first + "/9", Optional.of(first + "/8"), Optional.of("eaten_at"), Optional.of(FROM), Optional.of(TO)));
         Thing productThing = new Thing(product, Map.of("name", List.of(new Text("Oats"))), Map.of());
         Answer answer = new Answer(new Result(List.of(new Thing(
                 meal,
@@ -97,13 +98,25 @@ class EventJsonTest {
     }
 
     @Test
-    void byKindWithoutOptionalsRoundTrips() {
-        Event event = eventOf(new Read(new ByKind("Meal", Optional.empty(), Optional.empty(), Optional.empty())));
-        String json = EventJson.write(event);
+    void byTypeRoundTrips() {
+        String cls = EventId.next() + "/0";
+        String scope = EventId.next() + "/1";
+        Event full = eventOf(new Read(
+                new ByType(cls, Optional.of(scope), Optional.of("eaten_at"), Optional.of(FROM), Optional.of(TO))));
+        String fullJson = EventJson.write(full);
 
-        assertEquals("{\"byKind\":{\"kind\":\"Meal\"}}",
-                json.substring(json.indexOf("{\"byKind\""), json.indexOf("}}") + 2));
-        assertEquals(event, EventJson.read(json));
+        assertEquals("{\"byType\":{\"type\":\"" + cls + "\",\"scope\":\"" + scope
+                        + "\",\"timeAttribute\":\"eaten_at\",\"from\":\"" + FROM + "\",\"to\":\"" + TO + "\"}}",
+                fullJson.substring(fullJson.indexOf("{\"byType\""), fullJson.indexOf("}}") + 2));
+        assertEquals(full, EventJson.read(fullJson));
+
+        Event bare = eventOf(new Read(
+                new ByType(cls, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty())));
+        String bareJson = EventJson.write(bare);
+
+        assertEquals("{\"byType\":{\"type\":\"" + cls + "\"}}",
+                bareJson.substring(bareJson.indexOf("{\"byType\""), bareJson.indexOf("}}") + 2));
+        assertEquals(bare, EventJson.read(bareJson));
     }
 
     @Test

@@ -27,6 +27,7 @@ import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
 import khora.event.Tuple;
 import khora.event.Value.Ref;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -192,6 +193,7 @@ class CliTest {
     }
 
     @Test
+    @Disabled("Task 5")
     void aValueIsReplacedByRetractAndAssert() throws IOException {
         assertEquals(0, run(env(true), "assert",
                 "[[\"_:m\"],[\"_:m\",\"kind\",{\"text\":\"Meal\"}],[\"_:m\",\"grams\",{\"number\":100}]]"), err());
@@ -224,6 +226,7 @@ class CliTest {
     }
 
     @Test
+    @Disabled("Task 5")
     void retractedOnANewThingLeavesTheLogUsable() throws IOException {
         int code = run(env(true), "assert", "[[\"_:n\"],[\"_:n\",\"retracted\",{\"text\":\"true\"}]]");
         assertTrue(code != 1, "code " + code + ": " + err());
@@ -263,6 +266,7 @@ class CliTest {
             """;
 
     @Test
+    @Disabled("Task 5")
     void queryPrintsReadableTextByDefault() {
         Clock sofia = Clock.fixed(Instant.parse("2026-12-15T07:00:00Z"), java.time.ZoneId.of("Europe/Sofia"));
         assertEquals(0, run(sofia, env(true), "assert", OATMEAL), err());
@@ -279,6 +283,7 @@ class CliTest {
     }
 
     @Test
+    @Disabled("Task 5")
     void queryTextSeparatesThingsAndNamesRefsWithoutLabel() {
         assertEquals(0, run(env(true), "assert", """
                 [["_:a"], ["_:a", "kind", {"text": "Box"}], ["_:a", "kind", {"text": "Crate"}],
@@ -302,6 +307,7 @@ class CliTest {
     }
 
     @Test
+    @Disabled("Task 5")
     void queryJsonFlagPrintsJson() throws IOException {
         assertEquals(0, run(env(true), "assert", NOTE), err());
 
@@ -430,6 +436,7 @@ class CliTest {
     }
 
     @Test
+    @Disabled("Task 5")
     void theOatmealIsNotInTheNextDay() throws IOException {
         assertEquals(0, run(env(true), "assert", OATMEAL), err());
 

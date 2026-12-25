@@ -4,10 +4,19 @@ import java.time.Instant;
 import java.util.Optional;
 
 /** What a read asks for. */
-public sealed interface Query permits Query.ByKind, Query.RelatedTo {
+public sealed interface Query permits Query.ByType, Query.RelatedTo {
 
-    /** Things of a kind, optionally those whose time attribute lies in {@code [from, to)}. */
-    record ByKind(String kind, Optional<String> timeAttribute, Optional<Instant> from, Optional<Instant> to)
+    /**
+     * Things with {@code classId} among the classes of their types (so instances of its subclasses
+     * too), optionally only those {@code member_of} {@code scopeId}, and optionally those whose time
+     * attribute lies in {@code [from, to)}. Ids are stored thing ids.
+     */
+    record ByType(
+            String classId,
+            Optional<String> scopeId,
+            Optional<String> timeAttribute,
+            Optional<Instant> from,
+            Optional<Instant> to)
             implements Query {}
 
     /** Things whose attribute refers to the given thing. */

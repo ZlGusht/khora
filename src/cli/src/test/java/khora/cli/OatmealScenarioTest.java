@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Map;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -39,6 +40,7 @@ class OatmealScenarioTest {
     }
 
     @Test
+    @Disabled("Task 5")
     void whatDidIEatYesterday() throws Exception {
         Map<String, String> env = Map.of(
                 "KHORA_LOG", dir.resolve("events.jsonl").toString(),

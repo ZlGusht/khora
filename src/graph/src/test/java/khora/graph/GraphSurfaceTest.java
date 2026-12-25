@@ -22,10 +22,11 @@ import khora.event.Event;
 import khora.event.EventId;
 import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
-import khora.event.Query.ByKind;
+import khora.event.Query.ByType;
 import khora.event.Tuple;
 import khora.event.Value.Ref;
 import khora.event.Value.Text;
+import khora.ontology.Core;
 import org.junit.jupiter.api.Test;
 
 class GraphSurfaceTest {
@@ -54,6 +55,12 @@ class GraphSurfaceTest {
         }
     }
 
+    /** Emits the core seed and the test ontology, so the meal's type exists: positions 1 and 2. */
+    private static void prelude(Engine engine) {
+        engine.emit((e, d) -> {}, Core.seed(GraphTest.ME));
+        engine.emit((e, d) -> {}, GraphTest.ontology());
+    }
+
     @Test
     void answersLiveReadsOnly() {
         ListLog log = new ListLog();
@@ -61,6 +68,7 @@ class GraphSurfaceTest {
         engine.register(new GraphSurface(new Graph(), engine, GRAPH), 1);
         List<LoggedEvent> seen = new ArrayList<>();
         engine.register((e, d) -> seen.add(e), 1);
+        prelude(engine);
 
         engine.emit((e, d) -> {}, GraphTest.oatmeal());
         Event read = new Event(
@@ -68,7 +76,7 @@ class GraphSurfaceTest {
                 Optional.empty(),
                 Optional.empty(),
                 Optional.empty(),
-                new Emitted(GraphTest.ME, new Read(new ByKind("Meal", Optional.empty(), Optional.empty(), Optional.empty()))));
+                new Emitted(GraphTest.ME, new Read(GraphTest.all(GraphTest.MEAL))));
         engine.emit((e, d) -> {}, read);
 
         List<Event> answers = answers(log);
@@ -78,7 +86,7 @@ class GraphSurfaceTest {
         assertEquals(GRAPH, answer.body().by());
         assertEquals(Optional.of(T), answer.recorded());
         assertEquals(1, assertInstanceOf(Answer.class, answer.body().action()).result().things().size());
-        assertEquals(3, seen.size());
+        assertEquals(5, seen.size());
 
         long before = log.lastPosition();
         engine.register(new GraphSurface(new Graph(), engine, GRAPH), 1);
@@ -101,8 +109,8 @@ class GraphSurfaceTest {
                 new Tuple(new Temp("_:n"), Optional.of("retracted"), Optional.of(new Text("true")))));
     }
 
-    private static ByKind kind(String k) {
-        return new ByKind(k, Optional.empty(), Optional.empty(), Optional.empty());
+    private static ByType meals() {
+        return GraphTest.all(GraphTest.MEAL);
     }
 
     @Test
@@ -112,6 +120,7 @@ class GraphSurfaceTest {
         Graph graph = new Graph();
         GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
         engine.register(surface, 1);
+        prelude(engine);
 
         Event bad = poisoned();
         Event alsoBad = retractedOnTemp();
@@ -121,8 +130,8 @@ class GraphSurfaceTest {
 
         assertEquals(List.of(bad.id(), alsoBad.id()), List.copyOf(surface.refused().keySet()));
         assertTrue(surface.refused().get(bad.id()).contains("bogus/0"), surface.refused().toString());
-        assertEquals(1, graph.query(kind("Meal")).things().size());
-        assertTrue(graph.query(kind("Note")).things().isEmpty());
+        assertEquals(1, graph.query(meals()).things().size());
+        assertTrue(graph.query(GraphTest.all(Core.PERSON)).things().isEmpty());
         assertThrows(UnsupportedOperationException.class, () -> surface.refused().clear());
     }
 
@@ -130,6 +139,7 @@ class GraphSurfaceTest {
     void refusedAssertIsSkippedOnCatchUpEveryTime() {
         ListLog log = new ListLog();
         Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        prelude(engine);
         Event bad = poisoned();
         Event alsoBad = retractedOnTemp();
         engine.emit((e, d) -> {}, bad);
@@ -142,10 +152,10 @@ class GraphSurfaceTest {
             engine.register(surface, 1);
 
             assertEquals(List.of(bad.id(), alsoBad.id()), List.copyOf(surface.refused().keySet()));
-            assertEquals(1 + run, graph.query(kind("Meal")).things().size());
+            assertEquals(1 + run, graph.query(meals()).things().size());
 
             engine.emit((e, d) -> {}, GraphTest.oatmeal());
-            assertEquals(2 + run, graph.query(kind("Meal")).things().size());
+            assertEquals(2 + run, graph.query(meals()).things().size());
         }
     }
 
@@ -156,6 +166,7 @@ class GraphSurfaceTest {
         Graph graph = new Graph();
         GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
         engine.register(surface, 1);
+        prelude(engine);
         Event meal = GraphTest.oatmeal();
         engine.emit((e, d) -> {}, meal);
 
@@ -166,31 +177,32 @@ class GraphSurfaceTest {
 
         assertEquals(List.of(bad.id()), List.copyOf(surface.refused().keySet()));
         assertTrue(surface.refused().get(bad.id()).contains(missing), surface.refused().toString());
-        assertEquals(2, log.lastPosition());
-        assertEquals(1, graph.query(kind("Meal")).things().size());
+        assertEquals(4, log.lastPosition());
+        assertEquals(1, graph.query(meals()).things().size());
     }
 
     @Test
     void appliedPositionFollowsWhatTheGraphHasSeen() {
         ListLog log = new ListLog();
         Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        prelude(engine);
         engine.emit((e, d) -> {}, GraphTest.oatmeal());
         engine.emit((e, d) -> {}, poisoned());
 
         GraphSurface surface = new GraphSurface(new Graph(), engine, GRAPH);
         assertEquals(0, surface.appliedPosition());
         engine.register(surface, 1);
-        assertEquals(2, surface.appliedPosition());
+        assertEquals(4, surface.appliedPosition());
 
         engine.emit((e, d) -> {}, GraphTest.oatmeal());
-        assertEquals(3, surface.appliedPosition());
+        assertEquals(5, surface.appliedPosition());
 
         Event read = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
-                new Emitted(GraphTest.ME, new Read(kind("Meal"))));
+                new Emitted(GraphTest.ME, new Read(meals())));
         engine.emit((e, d) -> {}, read);
-        // The read at 4 and the graph's own answer at 5.
-        assertEquals(5, log.lastPosition());
-        assertEquals(5, surface.appliedPosition());
+        // The read at 6 and the graph's own answer at 7.
+        assertEquals(7, log.lastPosition());
+        assertEquals(7, surface.appliedPosition());
     }
 
     @Test

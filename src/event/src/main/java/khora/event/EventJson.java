@@ -21,7 +21,7 @@ import khora.event.Action.Assert;
 import khora.event.Action.Read;
 import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
-import khora.event.Query.ByKind;
+import khora.event.Query.ByType;
 import khora.event.Query.RelatedTo;
 import khora.event.Result.Thing;
 import khora.event.Value.InstantValue;
@@ -152,12 +152,13 @@ public final class EventJson {
     private static ObjectNode query(Query query) {
         ObjectNode node = MAPPER.createObjectNode();
         switch (query) {
-            case ByKind b -> {
-                ObjectNode byKind = node.putObject("byKind");
-                byKind.put("kind", b.kind());
-                b.timeAttribute().ifPresent(a -> byKind.put("timeAttribute", a));
-                b.from().ifPresent(f -> byKind.put("from", f.toString()));
-                b.to().ifPresent(t -> byKind.put("to", t.toString()));
+            case ByType b -> {
+                ObjectNode byType = node.putObject("byType");
+                byType.put("type", b.classId());
+                b.scopeId().ifPresent(s -> byType.put("scope", s));
+                b.timeAttribute().ifPresent(a -> byType.put("timeAttribute", a));
+                b.from().ifPresent(f -> byType.put("from", f.toString()));
+                b.to().ifPresent(t -> byType.put("to", t.toString()));
             }
             case RelatedTo r -> {
                 ObjectNode relatedTo = node.putObject("relatedTo");
@@ -251,10 +252,11 @@ public final class EventJson {
     }
 
     private static Query query(JsonNode node) {
-        if (node.has("byKind")) {
-            JsonNode b = node.get("byKind");
-            return new ByKind(
-                    text(b, "kind"),
+        if (node.has("byType")) {
+            JsonNode b = node.get("byType");
+            return new ByType(
+                    text(b, "type"),
+                    optionalText(b, "scope"),
                     optionalText(b, "timeAttribute"),
                     optionalText(b, "from").map(Instant::parse),
                     optionalText(b, "to").map(Instant::parse));
@@ -263,7 +265,7 @@ public final class EventJson {
             JsonNode r = node.get("relatedTo");
             return new RelatedTo(text(r, "thingId"), text(r, "attribute"));
         }
-        throw new IllegalArgumentException("query must be byKind or relatedTo: " + node);
+        throw new IllegalArgumentException("query must be byType or relatedTo: " + node);
     }
 
     private static Thing thing(JsonNode node) {

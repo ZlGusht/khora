@@ -209,6 +209,6 @@ class FileEventLogTest {
                 Optional.empty(),
                 new Emitted(
                         new Actor("tester", Optional.empty()),
-                        new Action.Read(new Query.ByKind("thing", Optional.empty(), Optional.empty(), Optional.empty()))));
+                        new Action.Read(new Query.ByType("thing", Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty()))));
     }
 }
