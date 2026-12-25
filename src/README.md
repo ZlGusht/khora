@@ -37,7 +37,31 @@ src/cli/build/install/khora/bin/khora log --from 1
 src/cli/build/install/khora/bin/khora help
 ```
 
-The core ontology comes first. The first `assert` or `query` on an empty log writes the core seed, event `00000000-0000-7000-8000-000000000000` by the actor `khora:ontology`, as line 1: the core classes (`Class`, `Property`, `Datatype`, `Scope`, ...), the core properties (`type`, `subClassOf`, `domain`, `range`, `maxCount`, `label`, `member_of`) and the scope `Core`. Core thing ids are `<seed id>/<n>`, the same in every khora. The first run seeds the log even if its command is then refused. The core is fixed: a tuple about a core thing, or retracting a core statement, is refused (`the core ontology is fixed`). A log whose line 1 is not the seed, with its id and exactly its tuples (for example one written before the core ontology, with text `kind`), is a Disposable log: `assert` and `query` refuse it (exit 2) and say to delete it. There is no migration. `log` still prints it.
+The core ontology comes first. The first `assert` or `query` on an empty log writes the core seed, event `00000000-0000-7000-8000-000000000000` by the actor `khora:ontology`, as line 1: the core words below. Core thing ids are `<seed id>/<n>`, the same in every khora (`Core` is `/29`, `Khora` `/30`). The first run seeds the log even if its command is then refused. The core is fixed: a tuple about a core thing, or retracting a core statement, is refused (`the core ontology is fixed`). A log whose line 1 is not the seed, with its id and exactly its tuples (for example one written before the core ontology, with text `kind`), is a Disposable log: `assert` and `query` refuse it (exit 2) and say to delete it. There is no migration. `log` still prints it.
+
+| Core word | Type | Links |
+| --- | --- | --- |
+| `Class`, `Property` | Class | |
+| `Datatype` | Class | subClassOf Class |
+| `Text`, `Number`, `Instant` | Datatype | |
+| `Entity` | Class | the root of the kernel |
+| `Surface` | Class | subClassOf Entity |
+| `Scope`, `Datastore`, `Interface` | Class | subClassOf Surface |
+| `System` | Class | subClassOf Scope |
+| `Container`, `Component` | Class | the C4 classes, no superclass |
+| `Event` | Class | subClassOf Entity |
+| `Assertion`, `Query`, `Answer` | Class | subClassOf Event |
+| `Principal` | Class | subClassOf Entity |
+| `Person`, `Agent` | Class | subClassOf Principal |
+| `type`, `subClassOf`, `domain`, `range`, `maxCount`, `label`, `member_of` | Property | |
+| `part_of` | Property | domain Container, range System |
+| `Core` | Scope | |
+| `Khora` | System | |
+| `Khora engine`, `Core ontology`, `Scope`, `External sources` | Container | part_of Khora |
+| `Event log`, `Graph datastore` | Container, Datastore | part_of Khora |
+| `CLI`, `SDK` | Container, Interface | part_of Khora |
+
+Every core word is `member_of Core`. The container `Scope` and the class `Scope` share a label; `{"class": "Scope"}` and `query --type Scope` name the class, since only things typed Class are looked up as classes. An event's `by` stays a text id; `Principal` is a class only.
 
 Commands:
 

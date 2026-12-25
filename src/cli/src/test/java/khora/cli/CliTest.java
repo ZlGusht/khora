@@ -724,9 +724,9 @@ class CliTest {
         loadOntology();
 
         assertEquals(0, run(env(true), "query", "--type", "Class", "--scope", "Core", "--json"), err());
-        assertEquals(16, things(out()), out());
+        assertEquals(21, things(out()), out());
         assertEquals(0, run(env(true), "query", "--type", "Class", "--json"), err());
-        assertEquals(24, things(out()), out());
+        assertEquals(29, things(out()), out());
     }
 
     @Test

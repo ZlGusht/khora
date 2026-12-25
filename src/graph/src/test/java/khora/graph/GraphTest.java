@@ -28,7 +28,9 @@ import khora.event.Value;
 import khora.event.Value.InstantValue;
 import khora.event.Value.Ref;
 import khora.event.Value.Text;
+import khora.ontology.Checker;
 import khora.ontology.Core;
+import khora.ontology.Refusal;
 import khora.ontology.StatementRef;
 import org.junit.jupiter.api.Test;
 
@@ -306,6 +308,38 @@ class GraphTest {
     }
 
     @Test
+    void classNamedScopeFindsTheClass() {
+        assertEquals(Optional.of(Core.SCOPE), graph.classNamed("Scope"));
+        assertEquals(List.of(Core.SCOPE), graph.classesNamed("Scope"));
+    }
+
+    @Test
+    void scopeTypeFindsCoreAndKhora() {
+        assertEquals(List.of(Core.CORE_SCOPE, Core.KHORA), ids(all(Core.SCOPE)));
+    }
+
+    @Test
+    void partOfToANonSystemIsRefused() {
+        Event bad = assertOf(List.of(
+                create("_:c"),
+                tuple("_:c", "type", ref(Core.CONTAINER)),
+                tuple("_:c", "part_of", ref(Core.EVENT))));
+        Event good = assertOf(List.of(
+                create("_:c"),
+                tuple("_:c", "type", ref(Core.CONTAINER)),
+                tuple("_:c", "part_of", ref(Core.KHORA))));
+        Checker checker = new Checker(graph);
+
+        List<Refusal> refusals = checker.check(((Assert) bad.body().action()).tuples());
+
+        assertEquals(1, refusals.size(), refusals.toString());
+        assertEquals(2, refusals.getFirst().tupleIndex());
+        assertTrue(refusals.getFirst().reason().contains("part_of needs a ref to an instance of System"),
+                refusals.getFirst().reason());
+        assertEquals(List.of(), checker.check(((Assert) good.body().action()).tuples()));
+    }
+
+    @Test
     void classNamedRefusesAmbiguousLabel() {
         Event again = assertOf(List.of(
                 create("_:Meal"), tuple("_:Meal", "type", ref(Core.CLASS)), tuple("_:Meal", "label", new Text("Meal"))));
@@ -367,7 +401,7 @@ class GraphTest {
         assertEquals(Set.of(MEAL), graph.typesOf(mealId));
         assertEquals(Set.of(), graph.typesOf("bogus/0"));
         assertEquals(Set.of(Core.DATATYPE, Core.CLASS), graph.superClassesOf(Core.DATATYPE));
-        assertEquals(Set.of(Core.PERSON, Core.ACTOR), graph.superClassesOf(Core.PERSON));
+        assertEquals(Set.of(Core.PERSON, Core.PRINCIPAL, Core.ENTITY), graph.superClassesOf(Core.PERSON));
         assertEquals(Set.of(MEAL), graph.superClassesOf(MEAL));
         assertEquals(List.of(portion), graph.propertiesNamed("portion"));
         assertEquals(List.of(Core.LABEL_PROPERTY), graph.propertiesNamed("label"));
