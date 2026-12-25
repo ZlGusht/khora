@@ -36,4 +36,7 @@ public interface OntologyView {
 
     /** The thing and attribute of the live stored statement {@code statementId}, if there is one. */
     Optional<StatementRef> statementSubject(String statementId);
+
+    /** The thing's live {@code label}, if it has one. */
+    Optional<String> labelOf(String id);
 }

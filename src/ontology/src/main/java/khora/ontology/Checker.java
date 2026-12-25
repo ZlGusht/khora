@@ -67,6 +67,7 @@ public final class Checker {
         private final Set<String> created = new HashSet<>();
         private final Map<String, List<String>> localTypes = new HashMap<>();
         private final Map<String, List<String>> localSuperClasses = new HashMap<>();
+        private final Map<String, String> localLabels = new HashMap<>();
         private final Map<StatementRef, Integer> retractions = new HashMap<>();
         private final Map<StatementRef, Integer> added = new HashMap<>();
         private final List<Refusal> refusals = new ArrayList<>();
@@ -80,6 +81,8 @@ public final class Checker {
                     created.add(subject);
                 } else if (attribute.equals(RETRACTED)) {
                     view.statementSubject(subject).ifPresent(s -> retractions.merge(s, 1, Integer::sum));
+                } else if (attribute.equals(Core.LABEL) && t.value().orElse(null) instanceof Value.Text(String label)) {
+                    localLabels.putIfAbsent(subject, label);
                 } else if (t.value().orElse(null) instanceof Value.Ref(Identity target)) {
                     if (attribute.equals(Core.TYPE)) {
                         localTypes.computeIfAbsent(subject, k -> new ArrayList<>()).add(key(target));
@@ -123,7 +126,7 @@ public final class Checker {
                     .filter(p -> view.domainOf(p).map(classes::contains).orElse(true))
                     .toList();
             if (properties.isEmpty()) {
-                refuse(i, "unknown property " + attribute + " for " + typesOf(subject));
+                refuse(i, "unknown property " + attribute + " for " + typeNames(subject));
                 return;
             }
             if (properties.size() > 1) {
@@ -172,6 +175,16 @@ public final class Checker {
             }
             types.addAll(localTypes.getOrDefault(thing, List.of()));
             return types;
+        }
+
+        /** The labels of the thing's types, each falling back to its id or temp name. */
+        private String typeNames(String thing) {
+            return String.join(", ", typesOf(thing).stream().map(this::nameOf).toList());
+        }
+
+        private String nameOf(String type) {
+            Optional<String> label = isTemp(type) ? Optional.ofNullable(localLabels.get(type)) : view.labelOf(type);
+            return label.orElse(type);
         }
 
         /** The thing's types and all their superclasses. */

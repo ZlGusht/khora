@@ -92,8 +92,30 @@ class CheckerTest {
                 set("_:m", Core.TYPE, ref(meal)),
                 set("_:m", "widht", number(3))));
 
-        assertRefused(refusals, 2, "unknown property widht");
-        assertTrue(refusals.getFirst().reason().contains(meal), refusals.getFirst().reason());
+        assertRefused(refusals, 2, "unknown property widht for Meal");
+    }
+
+    @Test
+    void unknownPropertyNamesTheLabelOfATypeFromTheSameAssert() {
+        List<Refusal> refusals = checker.check(List.of(
+                create("_:Dish"),
+                create("_:d"),
+                set("_:Dish", Core.TYPE, ref(Core.CLASS)),
+                set("_:Dish", Core.LABEL, new Value.Text("Dish")),
+                set("_:d", Core.TYPE, temp("_:Dish")),
+                set("_:d", "widht", number(3))));
+
+        assertRefused(refusals, 5, "unknown property widht for Dish");
+    }
+
+    @Test
+    void unknownPropertyNamesTheTypeIdWhenItHasNoLabel() {
+        List<Refusal> refusals = checker.check(List.of(
+                create("_:m"),
+                set("_:m", Core.TYPE, ref(object)),
+                set("_:m", "widht", number(3))));
+
+        assertRefused(refusals, 2, "unknown property widht for " + object);
     }
 
     @Test
@@ -194,6 +216,7 @@ class CheckerTest {
         }
         t.add(set("_:Occurrence", Core.TYPE, ref(Core.CLASS)));
         t.add(set("_:Meal", Core.TYPE, ref(Core.CLASS)));
+        t.add(set("_:Meal", Core.LABEL, new Value.Text("Meal")));
         t.add(set("_:Meal", Core.SUB_CLASS_OF, temp("_:Occurrence")));
         t.add(set("_:Object", Core.TYPE, ref(Core.CLASS)));
         t.add(set("_:Product", Core.TYPE, ref(Core.CLASS)));
@@ -343,6 +366,13 @@ class CheckerTest {
         @Override
         public boolean isThing(String id) {
             return things.contains(id);
+        }
+
+        @Override
+        public Optional<String> labelOf(String id) {
+            return values(id, Core.LABEL).stream()
+                    .map(v -> ((Value.Text) v).v())
+                    .findFirst();
         }
 
         @Override
