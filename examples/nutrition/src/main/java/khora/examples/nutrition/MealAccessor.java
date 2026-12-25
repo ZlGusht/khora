@@ -66,7 +66,11 @@ public final class MealAccessor {
      *     or the Nutrition ontology is not loaded
      */
     public static MealAccessor open(Path log, Clock clock) {
-        FileEventLog file = new FileEventLog(log);
+        return open(new FileEventLog(log), clock);
+    }
+
+    /** As {@link #open(Path, Clock)}, on a log file already opened. */
+    public static MealAccessor open(FileEventLog file, Clock clock) {
         Engine engine = new Engine(file, clock);
         CoreOntologySurface core = new CoreOntologySurface(engine, ONTOLOGY);
         engine.register(core, engine.lastPosition() + 1);

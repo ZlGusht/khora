@@ -61,9 +61,9 @@ final class Model {
         return m;
     }
 
-    /** The key of the core thing labelled {@code label}. */
-    static String core(String label) {
-        return "core:_:" + label;
+    /** The key of the core thing whose seed temp key is {@code key}. */
+    static String core(String key) {
+        return "core:_:" + key;
     }
 
     /** The classes the last source creates, in order. */

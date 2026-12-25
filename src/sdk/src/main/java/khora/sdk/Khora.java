@@ -88,8 +88,9 @@ public final class Khora implements Surface {
     /**
      * A checked handle that acts as the system {@code systemName}, in scope {@code scopeId}.
      *
-     * <p>The actor shape, {@code Actor("system:" + systemName, empty)}, is a guess pending the
-     * Question "Actor shape".
+     * <p>The actor is {@code Actor("system:" + systemName, empty)}: {@code by} stays a text id for
+     * now. The core ontology's Principal is the intended shape; making {@code by} a Principal ref,
+     * checked here, is the next step (option B).
      */
     public static Khora forSystem(Engine engine, String systemName, Clock clock, LongSupplier appliedPosition,
             OntologyView view, String scopeId) {

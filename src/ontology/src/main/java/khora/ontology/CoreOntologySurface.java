@@ -38,7 +38,7 @@ public final class CoreOntologySurface implements Surface {
             engine.emit(this, Core.seed(self));
         } else if (!isSeed(first.getFirst().event())) {
             throw new IllegalStateException(
-                    "this log was written before the core ontology; delete it (Disposable log)");
+                    "this log was written before this core ontology (or without it); delete it (Disposable log)");
         }
     }
 

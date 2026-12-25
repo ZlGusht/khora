@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.function.Function;
+import khora.log.file.FileEventLog;
 import khora.log.file.LogFormatException;
 import khora.ontology.Refusal;
 import khora.sdk.Receipt;
@@ -16,7 +16,8 @@ import khora.sdk.RefusedException;
  * {@code record-meal PRODUCT GRAMS EATEN_AT}: records one meal through the {@link MealAccessor} on
  * the log at {@code KHORA_LOG} (default {@code ~/.khora/events.jsonl}), and prints
  * {@code <event id> <position>} and {@code meal <meal id>}. Exit codes as the CLI's: 0 success, 2 a
- * user error, a refusal or a log that cannot be opened, 1 a broken log (a malformed line).
+ * user error, a refusal or a log that cannot be opened, 1 a broken log (a malformed line) or the
+ * file failing to read or write.
  */
 public final class RecordMeal {
 
@@ -28,12 +29,17 @@ public final class RecordMeal {
 
     /** Records the meal {@code args} name on {@code log}; returns the exit code. */
     static int run(String[] args, Path log, Clock clock, PrintStream out, PrintStream err) {
-        return run(args, log, clock, out, err, null);
+        return run(args, log, clock, out, err, MealAccessor::record);
     }
 
-    /** As above; {@code record} stands in for the recording once the log is open (null: the real one). */
-    static int run(String[] args, Path log, Clock clock, PrintStream out, PrintStream err,
-            Function<MealAccessor, Receipt> record) {
+    /** The recording step; a test stands in for it to fail after the log is open. */
+    @FunctionalInterface
+    interface Recorder {
+        Receipt record(MealAccessor accessor, String product, BigDecimal grams, Instant eatenAt);
+    }
+
+    /** As above; {@code recorder} makes the meal once the log is open. */
+    static int run(String[] args, Path log, Clock clock, PrintStream out, PrintStream err, Recorder recorder) {
         if (args.length != 3) {
             err.println("usage: record-meal PRODUCT GRAMS EATEN_AT (ISO-8601, for example 2026-12-14T08:00:00Z)");
             return 2;
@@ -41,14 +47,15 @@ public final class RecordMeal {
         try {
             BigDecimal grams = new BigDecimal(args[1]);
             Instant eatenAt = Instant.parse(args[2]);
-            MealAccessor accessor;
+            FileEventLog file;
             try {
-                accessor = MealAccessor.open(log, clock);
+                file = new FileEventLog(log);
             } catch (UncheckedIOException e) {
                 err.println("record-meal: the log " + log + " cannot be used: " + e.getMessage());
                 return 2;
             }
-            Receipt r = record != null ? record.apply(accessor) : accessor.record(args[0], grams, eatenAt);
+            MealAccessor accessor = MealAccessor.open(file, clock);
+            Receipt r = recorder.record(accessor, args[0], grams, eatenAt);
             out.println(r.id() + " " + r.position());
             out.println("meal " + MealAccessor.mealId(r));
             return 0;

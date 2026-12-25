@@ -71,7 +71,7 @@ class RecordMealTest {
 
         int code = RecordMeal.run(OATS, log, CLOCK,
                 new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
-                accessor -> {
+                (accessor, product, grams, at) -> {
                     throw new UncheckedIOException(new IOException("disk full"));
                 });
 

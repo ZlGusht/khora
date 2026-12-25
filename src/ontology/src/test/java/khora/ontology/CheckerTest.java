@@ -307,6 +307,51 @@ class CheckerTest {
     }
 
     @Test
+    void retypingAStoredThingWhoseOnlyMemberOfIsRetractedInTheAssertNeedsMemberOf() {
+        Map<String, String> stored = view.store("ev-stored-a", List.of(
+                create("_:old"),
+                set("_:old", Core.TYPE, ref(meal)),
+                set("_:old", Core.MEMBER_OF, ref(scope))));
+        String old = stored.get("_:old");
+        String membership = view.statementOf(old, Core.MEMBER_OF);
+
+        List<Refusal> refusals = checker.check(List.of(
+                setStored(old, Core.TYPE, ref(Core.CLASS)),
+                new Tuple(new Id(membership), Optional.of(Checker.RETRACTED), Optional.of(new Value.Text("true")))));
+
+        assertRefused(refusals, 0, "needs one member_of");
+    }
+
+    @Test
+    void retypingAStoredThingAndAddingMemberOfInTheSameAssertIsAccepted() {
+        assertEquals(List.of(), checker.check(List.of(
+                setStored(breakfast, Core.TYPE, ref(Core.CLASS)),
+                setStored(breakfast, Core.MEMBER_OF, ref(scope)))));
+    }
+
+    @Test
+    void retypingAStoredThingThatAddsASecondMemberOfIsRefused() {
+        Map<String, String> stored = view.store("ev-stored-c", List.of(
+                create("_:old"),
+                set("_:old", Core.TYPE, ref(meal)),
+                set("_:old", Core.MEMBER_OF, ref(scope))));
+
+        List<Refusal> refusals = checker.check(List.of(
+                setStored(stored.get("_:old"), Core.TYPE, ref(Core.CLASS)),
+                setStored(stored.get("_:old"), Core.MEMBER_OF, ref(Core.CORE_SCOPE))));
+
+        assertRefused(refusals, 0, "more than one member_of");
+    }
+
+    @Test
+    void retypingAStoredThingAsADatatypeNeedsMemberOf() {
+        List<Refusal> refusals = checker.check(List.of(
+                setStored(breakfast, Core.TYPE, ref(Core.DATATYPE))));
+
+        assertRefused(refusals, 0, "needs one member_of");
+    }
+
+    @Test
     void anInstanceNeedsNoMemberOf() {
         assertEquals(List.of(), checker.check(List.of(
                 create("_:m"),
