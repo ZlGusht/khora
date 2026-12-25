@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 # The ontology demo, step by step, on a fresh temporary log.
-# Run from the repository root after ./gradlew :cli:installDist:
-#   bash examples/demo.sh
-# It builds the Nutrition example's record-meal app itself.
+# Run from the repository root:
+#   bash examples/demo.sh            the demo, then variant (b) as step 9
+#   bash examples/demo.sh --only-a   the demo without variant (b)
+# It builds the khora CLI and the Nutrition example's record-meal app itself, every run.
 set -u
 cd "$(dirname "$0")/.."
 
 KHORA=src/cli/build/install/khora/bin/khora
 RECORD=examples/nutrition/build/install/record-meal/bin/record-meal
-if [ ! -x "$KHORA" ]; then
-    echo "no $KHORA: run ./gradlew :cli:installDist first" >&2
-    exit 1
-fi
-./gradlew -q :examples:nutrition:installDist || exit 1
+./gradlew -q :cli:installDist :examples:nutrition:installDist || exit 1
 
 KHORA_LOG="$(mktemp -d)/events.jsonl"
 export KHORA_LOG
@@ -71,7 +68,7 @@ refused "[[\"$MEAL\", \"widht\", {\"number\": 3}]]"
 step "6. a second eaten_at"
 refused "[[\"$MEAL\", \"eaten_at\", {\"instant\": \"2026-12-14T12:00:00Z\"}]]"
 
-# 7. Meal is subClassOf Occurrence, so asking for Occurrence finds the meal.
+# 7. Meal is subClassOf Occurrence, so asking for Occurrence finds the meal. Times are shown in local time.
 step "7. query by the upper class"
 show "khora query --type Occurrence"
 "$KHORA" query --type Occurrence || exit 1
@@ -80,3 +77,20 @@ show "khora query --type Occurrence"
 step "8. the log"
 show "khora log   (each line cut at 200 characters)"
 "$KHORA" log | cut -c1-200
+
+[ "${1:-}" = "--only-a" ] && exit 0
+
+# 9. Variant (b), to discuss: upper classes as subclasses of core classes.
+#    The demo builds reading (a): the upper ontology is data, a Scope with its own classes.
+#    Reading (b) adds one statement: Occurrence subClassOf Event, where Event is a core class.
+#    The core is fixed, but this statement is about Occurrence, so it is allowed.
+step "9. variant (b), to discuss: Occurrence subClassOf Event"
+show "khora query --type Class --scope Upper   (to find the Occurrence id)"
+OCCURRENCE=$("$KHORA" query --type Class --scope Upper \
+    | awk '/^[^ ]/{id=$1} /^  label: Occurrence$/{print id}') || exit 1
+[ -n "$OCCURRENCE" ] || { echo "no class Occurrence in the scope Upper" >&2; exit 1; }
+echo "Occurrence is $OCCURRENCE"
+show "khora assert '[[\"$OCCURRENCE\", \"subClassOf\", {\"class\": \"Event\"}]]'"
+"$KHORA" assert "[[\"$OCCURRENCE\", \"subClassOf\", {\"class\": \"Event\"}]]" || exit 1
+show "khora query --type Event"
+"$KHORA" query --type Event || exit 1
