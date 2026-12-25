@@ -39,6 +39,7 @@ class CheckerTest {
     private final String meal = classes.get("_:Meal");
     private final String object = classes.get("_:Object");
     private final String product = classes.get("_:Product");
+    private final String scope = classes.get("_:Test");
     private final Map<String, String> data = view.store(DATA_EVENT, List.of(
             create("_:oats"),
             create("_:breakfast"),
@@ -102,10 +103,11 @@ class CheckerTest {
                 create("_:d"),
                 set("_:Dish", Core.TYPE, ref(Core.CLASS)),
                 set("_:Dish", Core.LABEL, new Value.Text("Dish")),
+                set("_:Dish", Core.MEMBER_OF, ref(scope)),
                 set("_:d", Core.TYPE, temp("_:Dish")),
                 set("_:d", "widht", number(3))));
 
-        assertRefused(refusals, 5, "unknown property widht for Dish");
+        assertRefused(refusals, 6, "unknown property widht for Dish");
     }
 
     @Test
@@ -191,7 +193,8 @@ class CheckerTest {
         List<Refusal> refusals = checker.check(List.of(
                 create("_:Dish"),
                 set("_:Dish", Core.TYPE, ref(Core.CLASS)),
-                set("_:Dish", Core.SUB_CLASS_OF, new Value.Text("Meal"))));
+                set("_:Dish", Core.SUB_CLASS_OF, new Value.Text("Meal")),
+                set("_:Dish", Core.MEMBER_OF, ref(scope))));
 
         assertRefused(refusals, 2, "subClassOf");
     }
@@ -204,15 +207,106 @@ class CheckerTest {
                 set("_:Dish", Core.TYPE, ref(Core.CLASS)),
                 set("_:Dish", Core.SUB_CLASS_OF, ref(meal)),
                 set("_:Dish", Core.LABEL, new Value.Text("Dish")),
+                set("_:Dish", Core.MEMBER_OF, ref(scope)),
                 set("_:d", Core.TYPE, temp("_:Dish")),
                 set("_:d", "grams", number(5)),
                 set("_:d", "contains", ref(oats)))));
     }
 
+    @Test
+    void rangeRefusalNamesTheRangeLabel() {
+        List<Refusal> refusals = checker.check(List.of(
+                create("_:m"),
+                set("_:m", Core.TYPE, ref(meal)),
+                set("_:m", "follows", ref(oats))));
+
+        assertRefused(refusals, 2, "follows needs a ref to an instance of Meal");
+    }
+
+    @Test
+    void doubledRetractionDoesNotFreeTwoSlots() {
+        String old = view.statementOf(breakfast, "eaten_at");
+        Tuple retract = new Tuple(new Id(old), Optional.of(Checker.RETRACTED), Optional.of(new Value.Text("true")));
+
+        List<Refusal> refusals = checker.check(List.of(
+                retract,
+                retract,
+                new Tuple(new Id(breakfast), Optional.of("eaten_at"), Optional.of(instant("2026-12-25T09:00:00Z"))),
+                new Tuple(new Id(breakfast), Optional.of("eaten_at"), Optional.of(instant("2026-12-25T10:00:00Z")))));
+
+        assertRefused(refusals, 3, "maxCount 1");
+    }
+
+    @Test
+    void refusesAStatementAboutACoreThing() {
+        List<Refusal> refusals = checker.check(List.of(
+                new Tuple(new Id(Core.CLASS), Optional.of(Core.LABEL), Optional.of(new Value.Text("Klass")))));
+
+        assertRefused(refusals, 0, "the core ontology is fixed");
+    }
+
+    @Test
+    void refusesRetractingACoreStatement() {
+        String coreStatement = view.statementOf(Core.CLASS, Core.LABEL);
+        assertTrue(coreStatement.startsWith(Core.SEED_ID + "/"), coreStatement);
+
+        List<Refusal> refusals = checker.check(List.of(
+                new Tuple(new Id(coreStatement), Optional.of(Checker.RETRACTED), Optional.of(new Value.Text("true")))));
+
+        assertRefused(refusals, 0, "the core ontology is fixed");
+    }
+
+    @Test
+    void refusesANewClassWithoutMemberOf() {
+        List<Refusal> refusals = checker.check(List.of(
+                create("_:Dish"),
+                set("_:Dish", Core.TYPE, ref(Core.CLASS)),
+                set("_:Dish", Core.LABEL, new Value.Text("Dish"))));
+
+        assertRefused(refusals, 0, "member_of");
+    }
+
+    @Test
+    void refusesANewPropertyWithTwoMemberOf() {
+        List<Refusal> refusals = checker.check(List.of(
+                create("_:size"),
+                set("_:size", Core.TYPE, ref(Core.PROPERTY)),
+                set("_:size", Core.LABEL, new Value.Text("size")),
+                set("_:size", Core.MEMBER_OF, ref(scope)),
+                set("_:size", Core.MEMBER_OF, ref(Core.CORE_SCOPE))));
+
+        assertRefused(refusals, 4, "member_of");
+    }
+
+    @Test
+    void refusesANewDatatypeWithoutMemberOf() {
+        List<Refusal> refusals = checker.check(List.of(
+                create("_:Colour"),
+                set("_:Colour", Core.TYPE, ref(Core.DATATYPE))));
+
+        assertRefused(refusals, 0, "member_of");
+    }
+
+    @Test
+    void anInstanceNeedsNoMemberOf() {
+        assertEquals(List.of(), checker.check(List.of(
+                create("_:m"),
+                set("_:m", Core.TYPE, ref(meal)))));
+    }
+
     private static List<Tuple> ontology() {
         List<Tuple> t = new ArrayList<>();
-        for (String name : List.of("_:Occurrence", "_:Meal", "_:Object", "_:Product", "_:grams", "_:eaten_at", "_:contains", "_:name")) {
+        List<String> names = List.of(
+                "_:Occurrence", "_:Meal", "_:Object", "_:Product", "_:grams", "_:eaten_at", "_:contains", "_:name",
+                "_:follows");
+        t.add(create("_:Test"));
+        for (String name : names) {
             t.add(create(name));
+        }
+        t.add(set("_:Test", Core.TYPE, ref(Core.SCOPE)));
+        t.add(set("_:Test", Core.LABEL, new Value.Text("Test")));
+        for (String name : names) {
+            t.add(set(name, Core.MEMBER_OF, temp("_:Test")));
         }
         t.add(set("_:Occurrence", Core.TYPE, ref(Core.CLASS)));
         t.add(set("_:Meal", Core.TYPE, ref(Core.CLASS)));
@@ -226,6 +320,7 @@ class CheckerTest {
         t.add(set("_:eaten_at", Core.MAX_COUNT, number(1)));
         t.addAll(property("_:contains", "contains", "_:Meal", temp("_:Object")));
         t.addAll(property("_:name", "name", "_:Product", ref(Core.TEXT)));
+        t.addAll(property("_:follows", "follows", "_:Meal", temp("_:Meal")));
         return List.copyOf(t);
     }
 

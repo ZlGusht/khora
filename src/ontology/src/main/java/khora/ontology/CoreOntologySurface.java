@@ -6,7 +6,10 @@ import khora.engine.Engine;
 import khora.engine.EventLog;
 import khora.engine.LoggedEvent;
 import khora.engine.Surface;
+import khora.event.Action;
 import khora.event.Actor;
+import khora.event.Event;
+import khora.event.Tuple;
 
 /**
  * The Core ontology surface: makes sure the log starts with the core ontology's seed event. It
@@ -25,7 +28,7 @@ public final class CoreOntologySurface implements Surface {
 
     /**
      * Emits {@link Core#seed} when {@code log} (the engine's log) is empty; does nothing when its
-     * first event is the seed.
+     * first event is the seed (its id and exactly its tuples).
      *
      * @throws IllegalStateException when the log's first event is not the seed
      */
@@ -33,10 +36,17 @@ public final class CoreOntologySurface implements Surface {
         List<LoggedEvent> first = log.readFrom(1);
         if (first.isEmpty()) {
             engine.emit(this, Core.seed(self));
-        } else if (!first.getFirst().event().id().equals(Core.SEED_ID)) {
+        } else if (!isSeed(first.getFirst().event())) {
             throw new IllegalStateException(
                     "this log was written before the core ontology; delete it (Disposable log)");
         }
+    }
+
+    /** Whether {@code e} is the seed: its id, and an Assert of exactly {@link Core#seedTuples()}. */
+    private static boolean isSeed(Event e) {
+        return e.id().equals(Core.SEED_ID)
+                && e.body().action() instanceof Action.Assert(List<Tuple> tuples)
+                && tuples.equals(Core.seedTuples());
     }
 
     @Override

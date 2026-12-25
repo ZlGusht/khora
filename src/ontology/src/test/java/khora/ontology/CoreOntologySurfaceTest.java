@@ -4,12 +4,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import khora.engine.Engine;
@@ -77,12 +81,66 @@ class CoreOntologySurfaceTest {
     }
 
     @Test
-    void coreIdsAreStable() {
+    void refusesAFirstEventWithTheSeedIdButOtherTuples() {
+        List<Tuple> tuples = new ArrayList<>(Core.seedTuples());
+        tuples.removeLast();
+        log.append(new Event(
+                Core.SEED_ID,
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty(),
+                new Emitted(SELF, new Action.Assert(tuples))));
+
+        IllegalStateException e = assertThrows(
+                IllegalStateException.class, () -> new CoreOntologySurface(engine, SELF).ensureSeeded(log));
+
+        assertTrue(e.getMessage().contains("Disposable log"), e.getMessage());
+        assertEquals(1, log.lastPosition());
+    }
+
+    @Test
+    void coreIdsAreStable() throws IllegalAccessException {
         assertEquals("00000000-0000-7000-8000-000000000000", Core.SEED_ID.toString());
+        Map<String, String> labels = new LinkedHashMap<>();
+        labels.put("CLASS", "Class");
+        labels.put("PROPERTY", "Property");
+        labels.put("DATATYPE", "Datatype");
+        labels.put("TEXT", "Text");
+        labels.put("NUMBER", "Number");
+        labels.put("INSTANT", "Instant");
+        labels.put("SCOPE", "Scope");
+        labels.put("SYSTEM", "System");
+        labels.put("CONTAINER", "Container");
+        labels.put("COMPONENT", "Component");
+        labels.put("SURFACE", "Surface");
+        labels.put("DATASTORE", "Datastore");
+        labels.put("EVENT", "Event");
+        labels.put("ACTOR", "Actor");
+        labels.put("PERSON", "Person");
+        labels.put("AGENT", "Agent");
+        labels.put("TYPE_PROPERTY", "type");
+        labels.put("SUB_CLASS_OF_PROPERTY", "subClassOf");
+        labels.put("DOMAIN_PROPERTY", "domain");
+        labels.put("RANGE_PROPERTY", "range");
+        labels.put("MAX_COUNT_PROPERTY", "maxCount");
+        labels.put("LABEL_PROPERTY", "label");
+        labels.put("MEMBER_OF_PROPERTY", "member_of");
+        labels.put("CORE_SCOPE", "Core");
         List<Tuple> tuples = Core.seedTuples();
-        assertEquals(Core.SEED_ID + "/" + createIndex(tuples, "Class"), Core.CLASS);
-        assertEquals(Core.SEED_ID + "/" + createIndex(tuples, "Core"), Core.CORE_SCOPE);
-        assertEquals(Core.SEED_ID + "/" + createIndex(tuples, "member_of"), Core.MEMBER_OF_PROPERTY);
+
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (Field f : Core.class.getFields()) {
+            if (Modifier.isStatic(f.getModifiers())
+                    && f.get(null) instanceof String value
+                    && value.startsWith(Core.SEED_ID + "/")) {
+                ids.put(f.getName(), value);
+            }
+        }
+
+        assertEquals(labels.keySet(), ids.keySet());
+        for (Map.Entry<String, String> e : labels.entrySet()) {
+            assertEquals(Core.SEED_ID + "/" + createIndex(tuples, e.getValue()), ids.get(e.getKey()), e.getKey());
+        }
         assertEquals(tuples, Core.seedTuples());
     }
 

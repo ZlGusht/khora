@@ -2,6 +2,7 @@ package khora.ontology;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,8 +28,14 @@ import khora.event.Value;
  *   <li>the value matches the Property's {@code range}: the literal for Text, Number and Instant, else
  *       a ref to a thing of the range class or a subclass;
  *   <li>the thing's live values of the attribute, plus the new ones, minus those this assert
- *       retracts, are no more than the Property's {@code maxCount}.
+ *       retracts (each retracted statement counted once), are no more than the Property's
+ *       {@code maxCount};
+ *   <li>every thing the assert creates whose type is Class or Property, or a subclass of either,
+ *       has exactly one {@code member_of} in the assert.
  * </ol>
+ *
+ * <p>The core ontology is fixed: a tuple about a core thing, or retracting a core statement (an id
+ * starting with {@code <seed id>/}), is refused.
  *
  * <p>Things created in the assert see each other's {@code type} and {@code subClassOf} tuples, so a
  * new class and its first instance can come in one assert. Ontology tuples are checked by the same
@@ -43,6 +50,8 @@ public final class Checker {
             Core.TEXT, Value.Text.class,
             Core.NUMBER, Value.Number.class,
             Core.INSTANT, Value.InstantValue.class);
+
+    private static final String CORE_PREFIX = Core.SEED_ID + "/";
 
     private static final Map<String, String> LITERAL_NAMES = Map.of(
             Core.TEXT, "Text",
@@ -69,18 +78,25 @@ public final class Checker {
         private final Map<String, List<String>> localSuperClasses = new HashMap<>();
         private final Map<String, String> localLabels = new HashMap<>();
         private final Map<StatementRef, Integer> retractions = new HashMap<>();
+        private final Map<String, List<Integer>> memberships = new HashMap<>();
         private final Map<StatementRef, Integer> added = new HashMap<>();
         private final List<Refusal> refusals = new ArrayList<>();
 
         Run(List<Tuple> tuples) {
             this.tuples = tuples;
-            for (Tuple t : tuples) {
+            Set<String> retracted = new HashSet<>();
+            for (int i = 0; i < tuples.size(); i++) {
+                Tuple t = tuples.get(i);
                 String subject = key(t.identity());
                 String attribute = t.attribute().orElse(null);
                 if (attribute == null) {
                     created.add(subject);
                 } else if (attribute.equals(RETRACTED)) {
-                    view.statementSubject(subject).ifPresent(s -> retractions.merge(s, 1, Integer::sum));
+                    if (retracted.add(subject)) {
+                        view.statementSubject(subject).ifPresent(s -> retractions.merge(s, 1, Integer::sum));
+                    }
+                } else if (attribute.equals(Core.MEMBER_OF)) {
+                    memberships.computeIfAbsent(subject, k -> new ArrayList<>()).add(i);
                 } else if (attribute.equals(Core.LABEL) && t.value().orElse(null) instanceof Value.Text(String label)) {
                     localLabels.putIfAbsent(subject, label);
                 } else if (t.value().orElse(null) instanceof Value.Ref(Identity target)) {
@@ -96,15 +112,35 @@ public final class Checker {
         List<Refusal> check() {
             for (int i = 0; i < tuples.size(); i++) {
                 Tuple t = tuples.get(i);
-                if (t.attribute().isEmpty()) {
-                    if (!localTypes.containsKey(key(t.identity()))) {
-                        refuse(i, "thing " + key(t.identity()) + " has no type");
+                String subject = key(t.identity());
+                if (subject.startsWith(CORE_PREFIX)) {
+                    refuse(i, "the core ontology is fixed");
+                } else if (t.attribute().isEmpty()) {
+                    if (!localTypes.containsKey(subject)) {
+                        refuse(i, "thing " + subject + " has no type");
+                    } else {
+                        checkMembership(i, subject);
                     }
                 } else if (!t.attribute().get().equals(RETRACTED)) {
                     checkStatement(i, t);
                 }
             }
+            refusals.sort(Comparator.comparingInt(Refusal::tupleIndex));
             return List.copyOf(refusals);
+        }
+
+        /** A new class or property needs exactly one {@code member_of}; a second one is refused where it stands. */
+        private void checkMembership(int i, String subject) {
+            Set<String> classes = classesOf(subject);
+            if (!classes.contains(Core.CLASS) && !classes.contains(Core.PROPERTY)) {
+                return;
+            }
+            List<Integer> at = memberships.getOrDefault(subject, List.of());
+            if (at.isEmpty()) {
+                refuse(i, "class or property " + subject + " needs one member_of");
+            } else if (at.size() > 1) {
+                refuse(at.get(1), "class or property " + subject + " has more than one member_of");
+            }
         }
 
         private void checkStatement(int i, Tuple t) {
@@ -136,7 +172,7 @@ public final class Checker {
             String property = properties.getFirst();
             Optional<String> range = view.rangeOf(property);
             if (range.isPresent() && !matches(value, range.get())) {
-                String expected = LITERAL_NAMES.getOrDefault(range.get(), "a ref to an instance of " + range.get());
+                String expected = LITERAL_NAMES.getOrDefault(range.get(), "a ref to an instance of " + nameOf(range.get()));
                 refuse(i, attribute + " needs " + expected);
                 return;
             }
