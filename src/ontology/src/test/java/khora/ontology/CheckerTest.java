@@ -288,6 +288,25 @@ class CheckerTest {
     }
 
     @Test
+    void retypingAStoredThingAsAClassNeedsMemberOf() {
+        List<Refusal> refusals = checker.check(List.of(
+                setStored(breakfast, Core.TYPE, ref(Core.CLASS))));
+
+        assertRefused(refusals, 0, "class or property " + breakfast + " needs one member_of");
+    }
+
+    @Test
+    void retypingAStoredThingThatHasMemberOfIsAccepted() {
+        Map<String, String> stored = view.store("ev-stored", List.of(
+                create("_:old"),
+                set("_:old", Core.TYPE, ref(meal)),
+                set("_:old", Core.MEMBER_OF, ref(scope))));
+
+        assertEquals(List.of(), checker.check(List.of(
+                setStored(stored.get("_:old"), Core.TYPE, ref(Core.CLASS)))));
+    }
+
+    @Test
     void anInstanceNeedsNoMemberOf() {
         assertEquals(List.of(), checker.check(List.of(
                 create("_:m"),
@@ -336,6 +355,10 @@ class CheckerTest {
 
     private static Tuple set(String temp, String attribute, Value v) {
         return new Tuple(new Temp(temp), Optional.of(attribute), Optional.of(v));
+    }
+
+    private static Tuple setStored(String id, String attribute, Value v) {
+        return new Tuple(new Id(id), Optional.of(attribute), Optional.of(v));
     }
 
     /** The type, label, domain and range tuples of a Property. */

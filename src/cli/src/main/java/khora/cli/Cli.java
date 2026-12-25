@@ -117,7 +117,6 @@ public final class Cli {
                 case "help", "--help" -> out.println(USAGE);
                 default -> {
                     err.println("khora: unknown command: " + args[0]);
-                    err.println(USAGE);
                     err.println(HELP_HINT);
                     return 2;
                 }

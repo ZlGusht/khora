@@ -459,10 +459,12 @@ class CliTest {
     }
 
     @Test
-    void unknownCommandPointsToHelp() {
-        assertEquals(2, run(env(false), "frobnicate"));
+    void anUnknownCommandPointsToHelp() {
+        assertEquals(2, run(env(false), "frob"));
 
-        assertTrue(err().contains("run \"khora help\" for usage"), err());
+        assertTrue(err().contains("khora: unknown command: frob"), err());
+        assertTrue(err().contains(Cli.HELP_HINT), err());
+        assertFalse(err().contains(Cli.USAGE.lines().findFirst().orElseThrow()), err());
     }
 
     /**

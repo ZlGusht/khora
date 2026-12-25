@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.function.Function;
 import khora.log.file.LogFormatException;
 import khora.ontology.Refusal;
 import khora.sdk.Receipt;
@@ -27,12 +28,27 @@ public final class RecordMeal {
 
     /** Records the meal {@code args} name on {@code log}; returns the exit code. */
     static int run(String[] args, Path log, Clock clock, PrintStream out, PrintStream err) {
+        return run(args, log, clock, out, err, null);
+    }
+
+    /** As above; {@code record} stands in for the recording once the log is open (null: the real one). */
+    static int run(String[] args, Path log, Clock clock, PrintStream out, PrintStream err,
+            Function<MealAccessor, Receipt> record) {
         if (args.length != 3) {
             err.println("usage: record-meal PRODUCT GRAMS EATEN_AT (ISO-8601, for example 2026-12-14T08:00:00Z)");
             return 2;
         }
         try {
-            Receipt r = MealAccessor.open(log, clock).record(args[0], new BigDecimal(args[1]), Instant.parse(args[2]));
+            BigDecimal grams = new BigDecimal(args[1]);
+            Instant eatenAt = Instant.parse(args[2]);
+            MealAccessor accessor;
+            try {
+                accessor = MealAccessor.open(log, clock);
+            } catch (UncheckedIOException e) {
+                err.println("record-meal: the log " + log + " cannot be used: " + e.getMessage());
+                return 2;
+            }
+            Receipt r = record != null ? record.apply(accessor) : accessor.record(args[0], grams, eatenAt);
             out.println(r.id() + " " + r.position());
             out.println("meal " + MealAccessor.mealId(r));
             return 0;
@@ -45,8 +61,8 @@ public final class RecordMeal {
             err.println("record-meal: broken log " + log + ": " + e.getMessage());
             return 1;
         } catch (UncheckedIOException e) {
-            err.println("record-meal: the log " + log + " cannot be used: " + e.getMessage());
-            return 2;
+            err.println("record-meal: broken log " + log + ": " + e.getMessage());
+            return 1;
         } catch (IllegalStateException | IllegalArgumentException | java.time.DateTimeException e) {
             err.println("record-meal: " + e.getMessage());
             return 2;

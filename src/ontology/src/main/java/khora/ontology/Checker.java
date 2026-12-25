@@ -2,6 +2,7 @@ package khora.ontology;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
@@ -31,7 +32,8 @@ import khora.event.Value;
  *       retracts (each retracted statement counted once), are no more than the Property's
  *       {@code maxCount};
  *   <li>every thing the assert creates whose type is Class or Property, or a subclass of either,
- *       has exactly one {@code member_of} in the assert.
+ *       has exactly one {@code member_of} in the assert; so does a stored thing the assert types so,
+ *       counting its live {@code member_of} values, plus the new ones, minus those the assert retracts.
  * </ol>
  *
  * <p>The core ontology is fixed: a tuple about a core thing, or retracting a core statement (an id
@@ -80,6 +82,7 @@ public final class Checker {
         private final Map<StatementRef, Integer> retractions = new HashMap<>();
         private final Map<String, List<Integer>> memberships = new HashMap<>();
         private final Map<StatementRef, Integer> added = new HashMap<>();
+        private final Set<String> retyped = new HashSet<>();
         private final List<Refusal> refusals = new ArrayList<>();
 
         Run(List<Tuple> tuples) {
@@ -123,6 +126,9 @@ public final class Checker {
                     }
                 } else if (!t.attribute().get().equals(RETRACTED)) {
                     checkStatement(i, t);
+                    if (t.attribute().get().equals(Core.TYPE)) {
+                        checkRetypedMembership(i, subject);
+                    }
                 }
             }
             refusals.sort(Comparator.comparingInt(Refusal::tupleIndex));
@@ -140,6 +146,29 @@ public final class Checker {
                 refuse(i, "class or property " + subject + " needs one member_of");
             } else if (at.size() > 1) {
                 refuse(at.get(1), "class or property " + subject + " has more than one member_of");
+            }
+        }
+
+        /**
+         * A stored thing this assert types as a Class or Property (or a subclass of either) needs exactly
+         * one {@code member_of} after the assert: its live ones, plus the new, minus the retracted.
+         * Refused once per thing, at its first type tuple.
+         */
+        private void checkRetypedMembership(int i, String subject) {
+            if (created.contains(subject) || isTemp(subject) || !view.isThing(subject) || !retyped.add(subject)) {
+                return;
+            }
+            Set<String> classes = closure(localTypes.getOrDefault(subject, List.of()));
+            if (!classes.contains(Core.CLASS) && !classes.contains(Core.PROPERTY)) {
+                return;
+            }
+            int count = view.liveCount(subject, Core.MEMBER_OF)
+                    + memberships.getOrDefault(subject, List.of()).size()
+                    - retractions.getOrDefault(new StatementRef(subject, Core.MEMBER_OF), 0);
+            if (count < 1) {
+                refuse(i, "class or property " + nameOf(subject) + " needs one member_of");
+            } else if (count > 1) {
+                refuse(i, "class or property " + nameOf(subject) + " has more than one member_of");
             }
         }
 
@@ -225,8 +254,12 @@ public final class Checker {
 
         /** The thing's types and all their superclasses. */
         private Set<String> classesOf(String thing) {
+            return closure(typesOf(thing));
+        }
+
+        private Set<String> closure(Collection<String> types) {
             Set<String> out = new LinkedHashSet<>();
-            Deque<String> todo = new ArrayDeque<>(typesOf(thing));
+            Deque<String> todo = new ArrayDeque<>(types);
             while (!todo.isEmpty()) {
                 String c = todo.pop();
                 if (out.add(c)) {

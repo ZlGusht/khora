@@ -7,12 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
+import khora.cli.Cli;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -54,6 +57,26 @@ class RecordMealTest {
 
         assertTrue(err().startsWith("record-meal: "), err());
         assertTrue(err().contains(dir.toString()), err());
+        assertFalse(err().contains("\tat "), err());
+    }
+
+    @Test
+    void anIoFailureAfterTheLogIsOpenExitsOne() {
+        Path log = dir.resolve("events.jsonl");
+        Map<String, String> env = Map.of("KHORA_LOG", log.toString(), "KHORA_ACTOR", "Ic");
+        PrintStream quiet = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+        Cli cli = new Cli(env, CLOCK, quiet, quiet);
+        assertEquals(0, cli.run("assert", "--file", Path.of("..", "upper.json").toString()));
+        assertEquals(0, cli.run("assert", "--file", Path.of("ontology.json").toString()));
+
+        int code = RecordMeal.run(OATS, log, CLOCK,
+                new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
+                accessor -> {
+                    throw new UncheckedIOException(new IOException("disk full"));
+                });
+
+        assertEquals(1, code);
+        assertTrue(err().startsWith("record-meal: broken log " + log + ": "), err());
         assertFalse(err().contains("\tat "), err());
     }
 
