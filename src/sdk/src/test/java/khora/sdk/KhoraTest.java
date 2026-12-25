@@ -29,6 +29,7 @@ import khora.event.Value.Text;
 import khora.graph.Graph;
 import khora.graph.GraphSurface;
 import khora.log.file.FileEventLog;
+import khora.ontology.Core;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -161,5 +162,89 @@ class KhoraTest {
         assertEquals(Optional.of(events.get(4).event().id()), events.get(5).event().trigger());
         assertEquals(two, assertInstanceOf(Answer.class, events.get(5).event().body().action()).result());
         assertEquals(one, assertInstanceOf(Answer.class, events.get(2).event().body().action()).result());
+    }
+
+    // ---- the checked handle ----
+
+    private Graph graph;
+    private Khora checked;
+
+    /** A seeded log, and a checked handle in the core scope; the test ontology is one class, Note, with a body. */
+    private void startChecked() {
+        log = new FileEventLog(dir.resolve("events.jsonl"));
+        Clock clock = Clock.fixed(T, ZoneOffset.UTC);
+        engine = new Engine(log, clock);
+        graph = new Graph();
+        GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
+        engine.register(surface, 1);
+        engine.emit(null, Core.seed(GRAPH));
+        checked = new Khora(engine, ME, clock, surface::appliedPosition, graph, Optional.of(Core.CORE_SCOPE));
+        engine.register(checked, engine.lastPosition() + 1);
+        checked.assertTuples(new Tuples()
+                .create("_:Note").set("_:Note", "type", new Ref(new Id(Core.CLASS)))
+                .set("_:Note", "label", new Text("Note"))
+                .create("_:body").set("_:body", "type", new Ref(new Id(Core.PROPERTY)))
+                .set("_:body", "label", new Text("body"))
+                .set("_:body", "domain", new Ref(new Temp("_:Note")))
+                .set("_:body", "range", new Ref(new Id(Core.TEXT)))
+                .build(), Optional.empty());
+    }
+
+    private String noteClass() {
+        return graph.classNamed("Note").orElseThrow();
+    }
+
+    @Test
+    void refusedAssertEmitsNothing() {
+        startChecked();
+        long before = engine.lastPosition();
+        List<khora.event.Tuple> bad = new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .set("_:n", "colour", new Text("red")).build();
+        RefusedException e = assertThrows(RefusedException.class, () -> checked.assertTuples(bad, Optional.empty()));
+        assertEquals(1, e.refusals().size());
+        assertEquals(2, e.refusals().getFirst().tupleIndex());
+        assertEquals(before, engine.lastPosition());
+    }
+
+    @Test
+    void acceptedAssertIsLogged() {
+        startChecked();
+        long before = engine.lastPosition();
+        Receipt r = checked.assertTuples(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .set("_:n", "body", new Text("hello")).build(), Optional.empty());
+        assertEquals(before + 1, r.position());
+        assertInstanceOf(Assert.class, log.readFrom(r.position()).getFirst().event().body().action());
+    }
+
+    @Test
+    void defaultScopeIsAddedToCreatedThings() {
+        startChecked();
+        Receipt r = checked.assertTuples(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .build(), Optional.empty());
+        Assert a = (Assert) log.readFrom(r.position()).getFirst().event().body().action();
+        assertEquals(3, a.tuples().size());
+        khora.event.Tuple scope = a.tuples().getLast();
+        assertEquals(Optional.of("member_of"), scope.attribute());
+        assertEquals(Optional.of(new Ref(new Id(Core.CORE_SCOPE))), scope.value());
+    }
+
+    @Test
+    void anExplicitScopeIsKept() {
+        startChecked();
+        Receipt r = checked.assertTuples(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .set("_:n", "member_of", new Ref(new Id(Core.CORE_SCOPE))).build(), Optional.empty());
+        Assert a = (Assert) log.readFrom(r.position()).getFirst().event().body().action();
+        assertEquals(3, a.tuples().size());
+    }
+
+    @Test
+    void forSystemActsAsTheSystem() {
+        startChecked();
+        Clock clock = Clock.fixed(T, ZoneOffset.UTC);
+        Khora system = Khora.forSystem(engine, "ingest", clock, engine::lastPosition, graph, Core.CORE_SCOPE);
+        engine.register(system, engine.lastPosition() + 1);
+        Receipt r = system.assertTuples(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .build(), Optional.empty());
+        assertEquals("system:ingest", log.readFrom(r.position()).getFirst().event().body().by().id());
     }
 }

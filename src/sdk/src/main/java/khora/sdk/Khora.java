@@ -2,6 +2,7 @@ package khora.sdk;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -17,7 +18,13 @@ import khora.event.Event;
 import khora.event.EventId;
 import khora.event.Query;
 import khora.event.Result;
+import khora.event.Identity;
+import khora.event.Identity.Id;
 import khora.event.Tuple;
+import khora.event.Value.Ref;
+import khora.ontology.Checker;
+import khora.ontology.Core;
+import khora.ontology.OntologyView;
 
 /**
  * What callers use to assert and query through the engine, as one actor. Every assert and every
@@ -41,6 +48,12 @@ public final class Khora implements Surface {
     /** The position the answering surface has reached; {@link #query} checks {@code atLeastPosition} against it. */
     private final LongSupplier appliedPosition;
 
+    /** Checks asserts against the ontology; null for the unchecked constructors. */
+    private final Checker checker;
+
+    /** The scope given to created things that name none; empty when nothing is added. */
+    private final Optional<String> defaultScopeId;
+
     /** Checks {@code atLeastPosition} against the engine's last position. */
     public Khora(Engine engine, Actor actor, Clock clock) {
         this(engine, actor, clock, engine::lastPosition);
@@ -54,10 +67,50 @@ public final class Khora implements Surface {
         this.engine = engine;
         this.actor = actor;
         this.appliedPosition = appliedPosition;
+        this.checker = null;
+        this.defaultScopeId = Optional.empty();
     }
 
-    /** Emits an assert of {@code tuples} by this actor; {@code occurred} is when what it says happened. */
+    /**
+     * As the four-argument form, but every assert is first checked against the ontology {@code view}
+     * shows, after adding {@code member_of defaultScopeId} to each created thing that has no
+     * {@code member_of}. A refused assert emits nothing.
+     */
+    public Khora(Engine engine, Actor actor, Clock clock, LongSupplier appliedPosition,
+            OntologyView view, Optional<String> defaultScopeId) {
+        this.engine = engine;
+        this.actor = actor;
+        this.appliedPosition = appliedPosition;
+        this.checker = new Checker(view);
+        this.defaultScopeId = defaultScopeId;
+    }
+
+    /**
+     * A checked handle that acts as the system {@code systemName}, in scope {@code scopeId}.
+     *
+     * <p>The actor shape, {@code Actor("system:" + systemName, empty)}, is a guess pending the
+     * Question "Actor shape".
+     */
+    public static Khora forSystem(Engine engine, String systemName, Clock clock, LongSupplier appliedPosition,
+            OntologyView view, String scopeId) {
+        return new Khora(engine, new Actor("system:" + systemName, Optional.empty()), clock, appliedPosition,
+                view, Optional.of(scopeId));
+    }
+
+    /**
+     * Emits an assert of {@code tuples} by this actor; {@code occurred} is when what it says happened.
+     *
+     * @throws RefusedException when this handle checks and the tuples break the ontology; nothing is
+     *     emitted then
+     */
     public Receipt assertTuples(List<Tuple> tuples, Optional<Instant> occurred) {
+        if (checker != null) {
+            tuples = withDefaultScope(tuples);
+            List<khora.ontology.Refusal> refusals = checker.check(tuples);
+            if (!refusals.isEmpty()) {
+                throw new RefusedException(refusals);
+            }
+        }
         LoggedEvent logged = engine.emit(this, new Event(
                 EventId.next(),
                 Optional.empty(),
@@ -65,6 +118,25 @@ public final class Khora implements Surface {
                 occurred,
                 new Emitted(actor, new Action.Assert(tuples))));
         return new Receipt(logged.event().id(), logged.position());
+    }
+
+    private List<Tuple> withDefaultScope(List<Tuple> tuples) {
+        if (defaultScopeId.isEmpty()) {
+            return tuples;
+        }
+        List<Tuple> all = new ArrayList<>(tuples);
+        for (Tuple t : tuples) {
+            if (t.attribute().isEmpty() && !hasMemberOf(tuples, t.identity())) {
+                all.add(new Tuple(t.identity(), Optional.of(Core.MEMBER_OF),
+                        Optional.of(new Ref(new Id(defaultScopeId.get())))));
+            }
+        }
+        return all;
+    }
+
+    private static boolean hasMemberOf(List<Tuple> tuples, Identity thing) {
+        return tuples.stream().anyMatch(
+                t -> t.identity().equals(thing) && t.attribute().equals(Optional.of(Core.MEMBER_OF)));
     }
 
     /**
