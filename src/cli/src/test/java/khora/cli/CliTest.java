@@ -27,14 +27,17 @@ import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
 import khora.event.Tuple;
 import khora.event.Value.Ref;
-import org.junit.jupiter.api.Disabled;
+import khora.ontology.Core;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class CliTest {
 
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-18T10:00:00Z"), ZoneOffset.UTC);
-    private static final String NOTE = "[[\"_:n\"],[\"_:n\",\"kind\",{\"text\":\"Note\"}]]";
+    private static final String NOTE = "[[\"_:n\"],[\"_:n\",\"type\",{\"class\":\"Note\"}]]";
+
+    /** The test ontology (test resources); its Meal class is made by tuple 11. */
+    private static final Path ONTOLOGY = resource("/test-ontology.json");
 
     @TempDir
     Path dir;
@@ -75,6 +78,32 @@ class CliTest {
         return err.toString(StandardCharsets.UTF_8);
     }
 
+    private static Path resource(String name) {
+        try {
+            return Path.of(CliTest.class.getResource(name).toURI());
+        } catch (java.net.URISyntaxException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Loads the test ontology and returns its event id. */
+    private String loadOntology() {
+        assertEquals(0, run(env(true), "assert", "--file", ONTOLOGY.toString()), err());
+        return out().strip().split(" ")[0];
+    }
+
+    /** The number of lines in the log file; 0 when it does not exist. */
+    private long lines() throws IOException {
+        return Files.exists(log()) ? Files.readAllLines(log()).size() : 0;
+    }
+
+    /** The log holds the core seed and nothing else. */
+    private void assertOnlySeed() throws IOException {
+        List<String> lines = Files.readAllLines(log());
+        assertEquals(1, lines.size(), String.join("\n", lines));
+        assertTrue(lines.getFirst().contains(Core.SEED_ID.toString()), lines.getFirst());
+    }
+
     @Test
     void assertWithoutActorIsRefused() throws IOException {
         int code = run(env(false), "assert", NOTE);
@@ -97,26 +126,29 @@ class CliTest {
 
     @Test
     void logPrintsLinesFrom() {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", NOTE));
         assertEquals(0, run(env(true), "assert", NOTE));
 
-        assertEquals(0, run(env(false), "log", "--from", "2"));
+        assertEquals(0, run(env(false), "log", "--from", "4"));
 
         String[] lines = out().strip().split("\n");
         assertEquals(1, lines.length, out());
-        assertTrue(lines[0].startsWith("2 {"), lines[0]);
+        assertTrue(lines[0].startsWith("4 {"), lines[0]);
     }
 
     @Test
     void logPrintsEachEventWithItsPosition() throws IOException {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", NOTE));
-        assertEquals(0, run(env(true), "query", "--kind", "Note"));
+        assertEquals(0, run(env(true), "query", "--type", "Note"));
         long size = Files.size(log());
 
         assertEquals(0, run(env(false), "log"));
 
+        // The seed, the ontology, the note, the read and its answer.
         String[] lines = out().strip().split("\n");
-        assertEquals(3, lines.length, out());
+        assertEquals(5, lines.length, out());
         for (int i = 0; i < lines.length; i++) {
             assertTrue(lines[i].startsWith((i + 1) + " {\""), lines[i]);
         }
@@ -125,10 +157,11 @@ class CliTest {
 
     @Test
     void assertPrintsIdAndPosition() {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", NOTE));
-        assertTrue(out().strip().matches("[0-9a-f-]{36} 1"), out());
+        assertTrue(out().strip().matches("[0-9a-f-]{36} 3"), out());
         assertEquals(0, run(env(true), "assert", NOTE));
-        assertTrue(out().strip().endsWith(" 2"), out());
+        assertTrue(out().strip().endsWith(" 4"), out());
     }
 
     @Test
@@ -137,7 +170,7 @@ class CliTest {
 
         assertEquals(2, code);
         assertTrue(err().contains("_:x"), err());
-        assertTrue(!Files.exists(log()) || Files.size(log()) == 0);
+        assertOnlySeed();
     }
 
     @Test
@@ -145,15 +178,31 @@ class CliTest {
         assertEquals(2, run(env(true), "frobnicate"));
         assertEquals(2, run(env(true)));
         assertEquals(2, run(env(true), "log", "--nope", "1"));
-        assertEquals(2, run(env(true), "query", "--kind", "Note", "--from", "2026-12-01"));
+        assertEquals(2, run(env(true), "query", "--type", "Note", "--from", "2026-12-01"));
+        assertEquals(2, run(env(true), "query", "--kind", "Note"));
+        assertTrue(err().contains("unknown flag: --kind"), err());
+        assertEquals(2, run(env(true), "query", "--related-to", "x/0", "--via", "holds", "--scope", "Test"));
+        assertTrue(err().contains("--scope applies to --type only"), err());
     }
 
     @Test
     void queryBehindAtLeastIsRefused() {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", NOTE));
 
-        assertEquals(2, run(env(true), "query", "--kind", "Note", "--at-least", "99"));
+        assertEquals(2, run(env(true), "query", "--type", "Note", "--at-least", "99"));
         assertTrue(err().contains("99"), err());
+    }
+
+    /** Labels resolve after the --at-least check, so a graph behind it fails on that, not on the label. */
+    @Test
+    void atLeastIsCheckedBeforeTheTypeLabelResolves() {
+        loadOntology();
+        loadOntology();
+
+        assertEquals(2, run(env(true), "query", "--type", "Meal", "--at-least", "99"));
+        assertTrue(err().contains("needs at least 99"), err());
+        assertFalse(err().contains("ambiguous class label"), err());
     }
 
     @Test
@@ -167,13 +216,14 @@ class CliTest {
 
     @Test
     void unknownStoredIdsAreRefusedAndNothingIsLogged() throws IOException {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", NOTE));
         String note = out().strip().split(" ")[0] + "/0";
         long size = Files.size(log());
 
         assertEquals(2, run(env(true), "assert", "[[\"_:m\"],[\"_:m\",\"contains\",{\"ref\":\"bogus/0\"}]]"));
         assertTrue(err().contains("bogus/0"), err());
-        assertEquals(2, run(env(true), "assert", "[[\"bogus/0\",\"kind\",{\"text\":\"Note\"}]]"));
+        assertEquals(2, run(env(true), "assert", "[[\"bogus/0\",\"label\",{\"text\":\"Note\"}]]"));
         assertTrue(err().contains("bogus/0"), err());
         assertEquals(2, run(env(true), "assert", "[[\"bogus/1\",\"retracted\",{\"text\":\"true\"}]]"));
         assertTrue(err().contains("bogus/1"), err());
@@ -189,19 +239,19 @@ class CliTest {
     void retractedOnANewThingIsRefused() throws IOException {
         assertEquals(2, run(env(true), "assert", "[[\"_:n\"],[\"_:n\",\"retracted\",{\"text\":\"true\"}]]"));
         assertTrue(err().contains("retracted"), err());
-        assertTrue(!Files.exists(log()) || Files.size(log()) == 0);
+        assertOnlySeed();
     }
 
     @Test
-    @Disabled("Task 5")
     void aValueIsReplacedByRetractAndAssert() throws IOException {
+        loadOntology();
         assertEquals(0, run(env(true), "assert",
-                "[[\"_:m\"],[\"_:m\",\"kind\",{\"text\":\"Meal\"}],[\"_:m\",\"grams\",{\"number\":100}]]"), err());
+                "[[\"_:m\"],[\"_:m\",\"type\",{\"class\":\"Meal\"}],[\"_:m\",\"grams\",{\"number\":100}]]"), err());
         String event = out().strip().split(" ")[0];
 
         assertEquals(0, run(env(true), "assert", "[[\"" + event + "/2\",\"retracted\",{\"text\":\"true\"}]]"), err());
         assertEquals(0, run(env(true), "assert", "[[\"" + event + "/0\",\"grams\",{\"number\":120}]]"), err());
-        assertEquals(0, run(env(true), "query", "--kind", "Meal", "--json"), err());
+        assertEquals(0, run(env(true), "query", "--type", "Meal", "--json"), err());
 
         com.fasterxml.jackson.databind.JsonNode things = new com.fasterxml.jackson.databind.ObjectMapper()
                 .readTree(out()).get("things");
@@ -217,22 +267,24 @@ class CliTest {
         Event bad = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
                 new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
                         new Temp("_:m"), Optional.of("contains"), Optional.of(new Ref(new Id("bogus/0"))))))));
-        Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(bad) + "}\n");
+        loadOntology();
+        Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(bad) + "}\n",
+                java.nio.file.StandardOpenOption.APPEND);
 
         assertEquals(0, run(env(true), "assert", NOTE), err());
-        assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
+        assertEquals(0, run(env(true), "query", "--type", "Note", "--json"), err());
         assertTrue(out().contains("\"things\""), out());
         assertEquals(0, run(env(false), "log"), err());
     }
 
     @Test
-    @Disabled("Task 5")
     void retractedOnANewThingLeavesTheLogUsable() throws IOException {
+        loadOntology();
         int code = run(env(true), "assert", "[[\"_:n\"],[\"_:n\",\"retracted\",{\"text\":\"true\"}]]");
         assertTrue(code != 1, "code " + code + ": " + err());
 
         assertEquals(0, run(env(true), "assert", NOTE), err());
-        assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
+        assertEquals(0, run(env(true), "query", "--type", "Note", "--json"), err());
         assertEquals(1, things(out()), out());
         assertEquals(0, run(env(false), "log"), err());
     }
@@ -247,7 +299,7 @@ class CliTest {
         Path file = dir.resolve("plain");
         Files.writeString(file, "x");
         env.put("KHORA_LOG", file.resolve("events.jsonl").toString());
-        assertEquals(2, run(env, "query", "--kind", "Note"), err());
+        assertEquals(2, run(env, "query", "--type", "Note"), err());
         assertFalse(err().contains("\tat "), err());
     }
 
@@ -256,23 +308,23 @@ class CliTest {
     /** A meal at 08:00Z containing 100 g of oats; the oats are labelled. */
     private static final String OATMEAL = """
             [["_:meal"],
-             ["_:meal", "kind", {"text": "Meal"}],
+             ["_:meal", "type", {"class": "Meal"}],
              ["_:meal", "eaten_at", {"instant": "2026-12-14T08:00:00Z"}],
              ["_:meal", "contains", {"ref": "_:oats"}],
              ["_:meal", "grams", {"number": 100}],
              ["_:oats"],
-             ["_:oats", "kind", {"text": "Product"}],
+             ["_:oats", "type", {"class": "Product"}],
              ["_:oats", "label", {"text": "Oats"}]]
             """;
 
     @Test
-    @Disabled("Task 5")
     void queryPrintsReadableTextByDefault() {
         Clock sofia = Clock.fixed(Instant.parse("2026-12-15T07:00:00Z"), java.time.ZoneId.of("Europe/Sofia"));
+        loadOntology();
         assertEquals(0, run(sofia, env(true), "assert", OATMEAL), err());
         String event = out().strip().split(" ")[0];
 
-        assertEquals(0, run(sofia, env(true), "query", "--kind", "Meal"), err());
+        assertEquals(0, run(sofia, env(true), "query", "--type", "Meal"), err());
 
         assertEquals(String.join("\n",
                 event + "/0  Meal",
@@ -283,35 +335,35 @@ class CliTest {
     }
 
     @Test
-    @Disabled("Task 5")
     void queryTextSeparatesThingsAndNamesRefsWithoutLabel() {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", """
-                [["_:a"], ["_:a", "kind", {"text": "Box"}], ["_:a", "kind", {"text": "Crate"}],
+                [["_:a"], ["_:a", "type", {"class": "Box"}], ["_:a", "type", {"class": "Crate"}],
                  ["_:a", "holds", {"ref": "_:b"}], ["_:a", "holds", {"ref": "_:c"}],
                  ["_:a", "weight", {"number": 1.50}],
-                 ["_:b"], ["_:b", "kind", {"text": "Item"}],
-                 ["_:c"],
-                 ["_:d"], ["_:d", "kind", {"text": "Box"}]]
+                 ["_:b"], ["_:b", "type", {"class": "Item"}], ["_:b", "label", {"text": "Bolt"}],
+                 ["_:c"], ["_:c", "type", {"class": "Item"}],
+                 ["_:d"], ["_:d", "type", {"class": "Box"}]]
                 """), err());
         String e = out().strip().split(" ")[0];
 
-        assertEquals(0, run(env(true), "query", "--kind", "Box"), err());
+        assertEquals(0, run(env(true), "query", "--type", "Box"), err());
 
         assertEquals(String.join("\n",
                 e + "/0  Box, Crate",
-                "  holds: Item (" + e + "/6), " + e + "/8",
+                "  holds: Bolt (" + e + "/6), " + e + "/9",
                 "  weight: 1.50",
                 "",
-                e + "/9  Box",
+                e + "/11  Box",
                 ""), out().replace(System.lineSeparator(), "\n"));
     }
 
     @Test
-    @Disabled("Task 5")
     void queryJsonFlagPrintsJson() throws IOException {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", NOTE), err());
 
-        assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
+        assertEquals(0, run(env(true), "query", "--type", "Note", "--json"), err());
 
         assertEquals(1, out().strip().split("\n").length, out());
         assertEquals(1, things(out()), out());
@@ -319,7 +371,7 @@ class CliTest {
 
     @Test
     void queryWithNoMatchesSaysNothingFound() {
-        assertEquals(0, run(env(true), "query", "--kind", "Note"), err());
+        assertEquals(0, run(env(true), "query", "--type", "Note"), err());
 
         assertEquals("nothing found", out().strip());
     }
@@ -328,7 +380,7 @@ class CliTest {
     void helpPrintsUsageAndExitsZero() {
         for (String form : List.of("help", "--help")) {
             assertEquals(0, run(env(false), form), err());
-            for (String word : List.of("assert", "query", "log", "help", "--json", "--at-least",
+            for (String word : List.of("assert", "--file", "query", "--type", "--scope", "log", "help", "--json", "--at-least",
                     "KHORA_ACTOR", "KHORA_ON_BEHALF_OF", "KHORA_LOG", "exit codes")) {
                 assertTrue(out().contains(word), form + " lacks " + word + ":\n" + out());
             }
@@ -385,6 +437,7 @@ class CliTest {
 
     @Test
     void queryRelatedToViaContainsReturnsTheOats() throws IOException {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", OATMEAL), err());
         String event = out().strip().split(" ")[0];
 
@@ -401,11 +454,11 @@ class CliTest {
     void badQueryArgumentsExitTwoNameTheProblemAndLogNothing() throws IOException {
         Map<String, List<String>> cases = Map.of(
                 "--from must be a date YYYY-MM-DD: 2026-13-01",
-                List.of("query", "--kind", "Meal", "--time-attr", "eaten_at", "--from", "2026-13-01"),
-                "--kind needs a value",
-                List.of("query", "--kind"),
+                List.of("query", "--type", "Meal", "--time-attr", "eaten_at", "--from", "2026-13-01"),
+                "--type needs a value",
+                List.of("query", "--type"),
                 "--at-least must be a whole number: abc",
-                List.of("query", "--kind", "Note", "--at-least", "abc"));
+                List.of("query", "--type", "Note", "--at-least", "abc"));
 
         for (Map.Entry<String, List<String>> c : cases.entrySet()) {
             assertEquals(2, run(env(true), c.getValue().toArray(String[]::new)), c.getValue().toString());
@@ -421,32 +474,221 @@ class CliTest {
         assertEquals("", out());
         assertEquals("", err());
 
-        assertEquals(0, run(env(true), "query", "--kind", "Note", "--json"), err());
+        assertEquals(0, run(env(true), "query", "--type", "Note", "--json"), err());
         assertEquals("{\"things\":[]}", out().strip());
     }
 
     @Test
     void logFromPastTheEndPrintsNothing() {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", NOTE));
         assertEquals(0, run(env(true), "assert", NOTE));
 
-        assertEquals(0, run(env(false), "log", "--from", "3"), err());
+        assertEquals(0, run(env(false), "log", "--from", "5"), err());
         assertEquals("", out());
         assertEquals("", err());
     }
 
     @Test
-    @Disabled("Task 5")
     void theOatmealIsNotInTheNextDay() throws IOException {
+        loadOntology();
         assertEquals(0, run(env(true), "assert", OATMEAL), err());
 
-        assertEquals(0, run(env(true), "query", "--kind", "Meal", "--time-attr", "eaten_at",
+        assertEquals(0, run(env(true), "query", "--type", "Meal", "--time-attr", "eaten_at",
                 "--from", "2026-12-15", "--to", "2026-12-16", "--json"), err());
         assertEquals(0, things(out()), out());
 
-        assertEquals(0, run(env(true), "query", "--kind", "Meal", "--time-attr", "eaten_at",
+        assertEquals(0, run(env(true), "query", "--type", "Meal", "--time-attr", "eaten_at",
                 "--from", "2026-12-14", "--to", "2026-12-15", "--json"), err());
         assertEquals(1, things(out()), out());
+    }
+
+    // ---- the core seed and ontologies ----
+
+    @Test
+    void firstRunSeedsTheCore() throws IOException {
+        assertEquals(0, run(env(true), "query", "--type", "Class", "--json"), err());
+
+        assertEquals(0, run(env(false), "log"), err());
+        String first = out().strip().split("\n")[0];
+        assertTrue(first.startsWith("1 {\"id\":\"" + Core.SEED_ID + "\""), first);
+        assertTrue(first.contains("\"khora:ontology\""), first);
+    }
+
+    @Test
+    void aRestartDoesNotSeedAgain() throws IOException {
+        loadOntology();
+        assertEquals(0, run(env(true), "assert", NOTE), err());
+
+        String seed = "\"id\":\"" + Core.SEED_ID + "\"";
+        assertEquals(1, Files.readAllLines(log()).stream().filter(l -> l.contains(seed)).count());
+        assertTrue(Files.readAllLines(log()).getFirst().contains(seed));
+    }
+
+    @Test
+    void oldLogIsRefusedWithDisposableLogMessage() throws IOException {
+        Event old = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
+                new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
+                        new Temp("_:n"), Optional.empty(), Optional.empty())))));
+        Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(old) + "}\n");
+        long size = Files.size(log());
+
+        assertEquals(2, run(env(true), "assert", NOTE));
+        assertTrue(err().contains("Disposable log"), err());
+        assertTrue(err().contains(log().toString()), err());
+        assertFalse(err().contains("\tat "), err());
+        assertEquals(2, run(env(true), "query", "--type", "Note"));
+        assertTrue(err().contains("Disposable log"), err());
+        assertEquals(size, Files.size(log()));
+        // log reads the file only, so it still shows an old log.
+        assertEquals(0, run(env(false), "log"), err());
+    }
+
+    @Test
+    void assertFileLoadsAnOntology() throws IOException {
+        assertEquals(0, run(env(true), "assert", "--file", ONTOLOGY.toString()), err());
+        assertTrue(out().strip().matches("[0-9a-f-]{36} 2"), out());
+
+        assertEquals(0, run(env(true), "query", "--type", "Class", "--scope", "Test", "--json"), err());
+        assertEquals(8, things(out()), out());
+        assertEquals(0, run(env(true), "query", "--type", "Property", "--scope", "Test", "--json"), err());
+        assertEquals(5, things(out()), out());
+    }
+
+    @Test
+    void assertFileThatCannotBeReadIsAUserError() throws IOException {
+        assertEquals(2, run(env(true), "assert", "--file", dir.resolve("missing.json").toString()));
+        assertTrue(err().contains("missing.json"), err());
+        assertFalse(err().contains("\tat "), err());
+        assertEquals(0, lines());
+        assertEquals(2, run(env(true), "assert", "--file"));
+    }
+
+    @Test
+    void classLabelInFileResolves() throws IOException {
+        String ontology = loadOntology();
+
+        assertEquals(0, run(env(false), "log", "--from", "2"), err());
+        String line = out().strip().split("\n")[0];
+        // The Test scope's type is the core Scope class, by id; the label form is not logged.
+        assertTrue(line.contains("{\"identity\":\"_:Test\",\"attribute\":\"type\",\"value\":{\"ref\":\""
+                + Core.SCOPE + "\"}}"), line);
+        assertFalse(line.contains("\"class\""), line);
+
+        assertEquals(0, run(env(true), "assert", NOTE), err());
+        assertEquals(0, run(env(true), "query", "--type", "Note", "--json"), err());
+        com.fasterxml.jackson.databind.JsonNode type = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(out()).get("things").get(0).get("attributes").get("type").get(0);
+        // The Note class is made by tuple 21 of the ontology.
+        assertEquals(ontology + "/21", type.get("ref").asText(), out());
+    }
+
+    @Test
+    void unknownClassLabelIsRefusedAndLogsNothing() throws IOException {
+        loadOntology();
+        long before = lines();
+        Path file = dir.resolve("bad.json");
+        Files.writeString(file, "[[\"_:x\"],[\"_:x\",\"type\",{\"class\":\"Nope\"}]]");
+
+        assertEquals(2, run(env(true), "assert", "--file", file.toString()));
+        assertTrue(err().contains("tuple 1"), err());
+        assertTrue(err().contains("Nope"), err());
+        assertEquals(before, lines());
+    }
+
+    @Test
+    void refusedAssertPrintsReasonAndLogsNothing() throws IOException {
+        loadOntology();
+        long before = lines();
+
+        int code = run(env(true), "assert", """
+                [["_:m"], ["_:m", "type", {"class": "Meal"}], ["_:m", "grams", {"text": "сто"}]]
+                """);
+
+        assertEquals(2, code);
+        assertEquals("assert refused: tuple 2: grams needs Number", err().strip());
+        assertEquals("", out());
+        assertEquals(before, lines());
+    }
+
+    @Test
+    void unknownPropertyIsRefused() throws IOException {
+        loadOntology();
+        long before = lines();
+
+        assertEquals(2, run(env(true), "assert", """
+                [["_:m"], ["_:m", "type", {"class": "Meal"}], ["_:m", "widht", {"number": 3}]]
+                """));
+
+        assertEquals("assert refused: tuple 2: unknown property widht for Meal", err().strip());
+        assertEquals(before, lines());
+    }
+
+    @Test
+    void everyRefusalGetsALine() throws IOException {
+        loadOntology();
+        long before = lines();
+
+        assertEquals(2, run(env(true), "assert", """
+                [["_:m"], ["_:m", "type", {"class": "Meal"}],
+                 ["_:m", "eaten_at", {"instant": "2026-12-14T08:00:00Z"}],
+                 ["_:m", "eaten_at", {"instant": "2026-12-14T09:00:00Z"}],
+                 ["_:x"]]
+                """));
+
+        String[] lines = err().strip().split("\n");
+        assertEquals(2, lines.length, err());
+        assertTrue(lines[0].startsWith("assert refused: tuple 3: eaten_at of _:m is over maxCount 1"), err());
+        assertTrue(lines[1].startsWith("assert refused: tuple 4: thing _:x has no type"), err());
+        assertEquals(before, lines());
+    }
+
+    @Test
+    void queryBySuperclassFindsSubclassInstances() throws IOException {
+        loadOntology();
+        assertEquals(0, run(env(true), "assert", OATMEAL), err());
+        String event = out().strip().split(" ")[0];
+
+        assertEquals(0, run(env(true), "query", "--type", "Occurrence", "--json"), err());
+
+        com.fasterxml.jackson.databind.JsonNode things = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(out()).get("things");
+        assertEquals(1, things.size(), out());
+        assertEquals(event + "/0", things.get(0).get("id").asText(), out());
+    }
+
+    @Test
+    void scopeFiltersTheInstances() throws IOException {
+        loadOntology();
+
+        assertEquals(0, run(env(true), "query", "--type", "Class", "--scope", "Core", "--json"), err());
+        assertEquals(16, things(out()), out());
+        assertEquals(0, run(env(true), "query", "--type", "Class", "--json"), err());
+        assertEquals(24, things(out()), out());
+    }
+
+    @Test
+    void ontologyLoadedTwiceMakesTypeAmbiguous() throws IOException {
+        String first = loadOntology();
+        String second = loadOntology();
+
+        assertEquals(2, run(env(true), "query", "--type", "Meal"));
+
+        assertTrue(err().contains("ambiguous"), err());
+        assertTrue(err().contains(first + "/11"), err());
+        assertTrue(err().contains(second + "/11"), err());
+        assertEquals("", out());
+    }
+
+    @Test
+    void textHeaderShowsTypeLabel() {
+        loadOntology();
+        assertEquals(0, run(env(true), "assert", NOTE), err());
+        String event = out().strip().split(" ")[0];
+
+        assertEquals(0, run(env(true), "query", "--type", "Note"), err());
+
+        assertEquals(event + "/0  Note", out().strip());
     }
 
     /** The number of things in a printed query result. */

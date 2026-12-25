@@ -5,6 +5,7 @@ plugins {
 dependencies {
     implementation(project(":sdk"))
     implementation(project(":graph"))
+    implementation(project(":ontology"))
     implementation(project(":log-file"))
 
     testImplementation(libs.junit.jupiter)

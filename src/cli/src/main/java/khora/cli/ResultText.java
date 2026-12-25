@@ -4,6 +4,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import khora.event.Identity;
 import khora.event.Identity.Id;
@@ -15,16 +16,17 @@ import khora.event.Value.InstantValue;
 import khora.event.Value.Number;
 import khora.event.Value.Ref;
 import khora.event.Value.Text;
+import khora.ontology.Core;
 
 /**
  * A query result as text for people: one block per thing, a blank line between things. A block is
- * {@code <id>  <kinds>} then one {@code   <attribute>: <values>} line per attribute other than
- * {@code kind}, in the order the graph returns them.
+ * {@code <id>  <types>}, each type by its class's label, then one {@code   <attribute>: <values>}
+ * line per attribute other than {@code type}, in the order the graph returns them.
  */
 final class ResultText {
 
-    private static final String KIND = "kind";
-    private static final String LABEL = "label";
+    private static final String TYPE = Core.TYPE;
+    private static final String LABEL = Core.LABEL;
     private static final DateTimeFormatter MINUTES = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private ResultText() {}
@@ -39,10 +41,12 @@ final class ResultText {
             if (!lines.isEmpty()) {
                 lines.add("");
             }
-            List<Value> kinds = thing.attributes().getOrDefault(KIND, List.of());
-            lines.add(thing.id() + "  " + (kinds.isEmpty() ? "(no kind)" : join(kinds, thing, zone)));
+            List<Value> types = thing.attributes().getOrDefault(TYPE, List.of());
+            lines.add(thing.id() + "  " + (types.isEmpty()
+                    ? "(no type)"
+                    : types.stream().map(t -> typeName(t, thing, zone)).collect(Collectors.joining(", "))));
             thing.attributes().forEach((attribute, values) -> {
-                if (!attribute.equals(KIND)) {
+                if (!attribute.equals(TYPE)) {
                     lines.add("  " + attribute + ": " + join(values, thing, zone));
                 }
             });
@@ -63,19 +67,25 @@ final class ResultText {
         };
     }
 
-    /** {@code <label> (<id>)}, else {@code <kind> (<id>)}, else {@code <id>}, from the expanded thing. */
+    /** A type value as its class's label, from the expanded class; else as its id. */
+    private static String typeName(Value type, Thing owner, ZoneId zone) {
+        if (!(type instanceof Ref r)) {
+            return value(type, owner, zone);
+        }
+        String id = id(r.target());
+        return label(id, owner, zone).orElse(id);
+    }
+
+    /** {@code <label> (<id>)}, else {@code <id>}, from the expanded thing. */
     private static String ref(String id, Thing owner, ZoneId zone) {
+        return label(id, owner, zone).map(l -> l + " (" + id + ")").orElse(id);
+    }
+
+    /** The labels of the expanded thing {@code id}, joined; empty when it is not expanded or has none. */
+    private static Optional<String> label(String id, Thing owner, ZoneId zone) {
         Thing target = owner.expanded().get(id);
-        if (target == null) {
-            return id;
-        }
-        for (String name : List.of(LABEL, KIND)) {
-            List<Value> values = target.attributes().getOrDefault(name, List.of());
-            if (!values.isEmpty()) {
-                return join(values, target, zone) + " (" + id + ")";
-            }
-        }
-        return id;
+        List<Value> labels = target == null ? List.of() : target.attributes().getOrDefault(LABEL, List.of());
+        return labels.isEmpty() ? Optional.empty() : Optional.of(join(labels, target, zone));
     }
 
     private static String id(Identity identity) {

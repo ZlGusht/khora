@@ -7,8 +7,9 @@
 | `event` | the event model (events, actors, tuples, values, queries, results) and its JSON form, `EventJson` |
 | `engine` | the event bus: logs every emitted event first, then delivers it to the registered surfaces |
 | `log-file` | the event log kept in one file, one JSON line per event |
-| `graph` | the in-memory graph: applies asserts and answers reads on the bus |
-| `sdk` | what callers use: `Tuples` to build an assert, `Khora` to assert and query as one actor |
+| `ontology` | the core ontology: `Core` (the seed event and the core ids), `CoreOntologySurface` (seeds an empty log), `Checker` (checks an assert against the stored ontology) |
+| `graph` | the in-memory graph: applies asserts and answers reads on the bus; it is the `OntologyView` the checker reads |
+| `sdk` | what callers use: `Tuples` to build an assert, `Khora` to assert (checked against the ontology) and query as one actor |
 | `cli` | the `khora` command line: `assert`, `query`, `log`, `help` |
 
 The earlier code is kept at the git tag `pre-cleanup`.
@@ -18,26 +19,34 @@ The earlier code is kept at the git tag `pre-cleanup`.
 ```sh
 ./gradlew :cli:installDist
 export KHORA_ACTOR=Ic
-src/cli/build/install/khora/bin/khora assert '[["_:n"], ["_:n", "kind", {"text": "Note"}]]'
-src/cli/build/install/khora/bin/khora query --kind Note
+cat > notes.json <<'EOF'
+[["_:Note"], ["_:Note", "type", {"class": "Class"}], ["_:Note", "label", {"text": "Note"}],
+ ["_:title"], ["_:title", "type", {"class": "Property"}], ["_:title", "label", {"text": "title"}],
+ ["_:title", "domain", {"ref": "_:Note"}], ["_:title", "range", {"class": "Text"}]]
+EOF
+src/cli/build/install/khora/bin/khora assert --file notes.json
+src/cli/build/install/khora/bin/khora assert '[["_:n"], ["_:n", "type", {"class": "Note"}], ["_:n", "title", {"text": "Hi"}]]'
+src/cli/build/install/khora/bin/khora query --type Note
 src/cli/build/install/khora/bin/khora log --from 1
 src/cli/build/install/khora/bin/khora help
 ```
 
+The core ontology comes first. The first `assert` or `query` on an empty log writes the core seed, event `00000000-0000-7000-8000-000000000000` by the actor `khora:ontology`, as line 1: the core classes (`Class`, `Property`, `Datatype`, `Scope`, ...), the core properties (`type`, `subClassOf`, `domain`, `range`, `maxCount`, `label`, `member_of`) and the scope `Core`. Core thing ids are `<seed id>/<n>`, the same in every khora. A log whose line 1 is not the seed (for example one written before the core ontology, with text `kind`) is a Disposable log: `assert` and `query` refuse it (exit 2) and say to delete it. There is no migration. `log` still prints it.
+
 Commands:
 
-- `assert '<json>'`: an array of `[identity]` (creates a new thing) or `[identity, attribute, value]`. An identity or ref target is a new thing named `_:…`, created in the same assert, or a stored thing's id `<event id>/<n>`; a create always names a new thing. A value is `{"text": …}`, `{"number": …}`, `{"instant": "ISO-8601"}` or `{"ref": "_:x" | "<id>"}`. `["<statement id>", "retracted", {"text": "true"}]` retracts a stored statement; a value is replaced by retracting the old statement and asserting a new one. Stored ids are checked against the log first: an unknown one is refused (exit 2) and nothing is logged. Prints `<event id> <position>`; the thing or statement made by the tuple at 0-based index n gets the id `<event id>/<n>`. If the graph skips the logged event anyway, it also prints `warning: the graph skipped this event: <reason>` to stderr; the exit code stays 0.
-- `query --kind K [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N] [--json]`: dates are days in the local time zone, `--to` exclusive. `--at-least N` refuses the query (exit 2) unless the graph has applied the log up to position N.
+- `assert '<json>'` or `assert --file <path>`: an array of `[identity]` (creates a new thing) or `[identity, attribute, value]`. An identity or ref target is a new thing named `_:…`, created in the same assert, or a stored thing's id `<event id>/<n>`; a create always names a new thing. A value is `{"text": …}`, `{"number": …}`, `{"instant": "ISO-8601"}` or `{"ref": "_:x" | "<id>"}`, or `{"class": "<label>"}`, a ref to the stored class with that label (an unknown or ambiguous label is refused); `--file` reads the same JSON from a file, for loading an ontology. `["<statement id>", "retracted", {"text": "true"}]` retracts a stored statement; a value is replaced by retracting the old statement and asserting a new one. Stored ids are checked against the log first, then the tuples against the stored ontology: every new thing needs a `type` that is a Class, every other attribute must be the `label` of one Property whose `domain` is absent or a class of the thing, the value must match its `range`, and a thing may not hold more values than its `maxCount`. A refused assert logs nothing and exits 2, printing one line per refusal to stderr: `assert refused: tuple <n>: <reason>`, for example `assert refused: tuple 2: title needs Text`. Prints `<event id> <position>`; the thing or statement made by the tuple at 0-based index n gets the id `<event id>/<n>`. If the graph skips the logged event anyway, it also prints `warning: the graph skipped this event: <reason>` to stderr; the exit code stays 0.
+- `query --type <class label> [--scope <scope label>] [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N] [--json]`: finds the things whose `type` is the class or a subclass of it (through `subClassOf`); `--scope` keeps those `member_of` the scope. The labels are looked up after the `--at-least` check, in every scope; a label two classes (or scopes) have is refused (exit 2) naming both ids, for example after the same ontology file was loaded twice. A label nothing has finds nothing. Dates are days in the local time zone, `--to` exclusive. `--at-least N` refuses the query (exit 2) unless the graph has applied the log up to position N.
 - `query --related-to <id> --via <attribute> [--at-least N] [--json]`
 
   A query prints text by default: one block per thing, a blank line between things; `nothing found` when nothing matches.
 
   ```
-  <thing id>  <kind values joined by ", ", or "(no kind)">
+  <thing id>  <the labels of its type classes joined by ", ", or "(no type)">
     <attribute>: <value>[, <value>...]
   ```
 
-  Attributes come in the order the graph returns them, `kind` only on the first line. Text is printed as is, numbers in plain form, instants in the local time zone as `yyyy-MM-dd HH:mm`. A ref prints as `<label> (<id>)` when the thing it names has a `label`, else `<kind> (<id>)`, else `<id>`. For example:
+  Attributes come in the order the graph returns them, `type` only on the first line. Text is printed as is, numbers in plain form, instants in the local time zone as `yyyy-MM-dd HH:mm`. A ref prints as `<label> (<id>)` when the thing it names has a `label`, else `<id>`. For example:
 
   ```
   01a28acb-04e0-7000-ae53-49145a89c235/0  Meal
@@ -58,7 +67,7 @@ Environment:
 | `KHORA_ON_BEHALF_OF` | optional: whom the actor acts for |
 | `KHORA_LOG` | the log file; default `~/.khora/events.jsonl` |
 
-Exit codes: 0 success, 2 a user error (missing `KHORA_ACTOR`, bad input, refused tuples, a `KHORA_LOG` that cannot be opened, an unknown stored id, the graph behind `--at-least`), 1 a broken log (a malformed line, or the file failing to read or write).
+Exit codes: 0 success, 2 a user error (missing `KHORA_ACTOR`, bad input, refused tuples, a `KHORA_LOG` that cannot be opened, a Disposable log, an unknown stored id, an ambiguous label, the graph behind `--at-least`), 1 a broken log (a malformed line, or the file failing to read or write).
 
 An assert the graph cannot apply (for example a `retracted` naming no stored statement) stays in the log, but the graph skips it whole, every time it reads the log; it does not break later commands.
 

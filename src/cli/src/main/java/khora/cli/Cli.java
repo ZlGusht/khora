@@ -1,7 +1,10 @@
 package khora.cli;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -28,27 +31,34 @@ import khora.graph.Graph;
 import khora.graph.GraphSurface;
 import khora.log.file.FileEventLog;
 import khora.log.file.LogFormatException;
+import khora.ontology.CoreOntologySurface;
+import khora.ontology.Refusal;
 import khora.sdk.Khora;
 import khora.sdk.Receipt;
+import khora.sdk.RefusedException;
 import khora.sdk.Tuples;
 
 /**
  * The command line: {@code assert}, {@code query}, {@code log} and {@code help}. {@code assert} and {@code query}
- * open the file log, catch a fresh graph up from position 1, register the SDK after it, and act;
- * {@code log} only reads the file.
+ * open the file log, seed the core ontology into an empty log (a log that does not start with the
+ * seed is refused: Disposable log), catch a fresh graph up from position 1, register the checked SDK
+ * after it, and act; {@code log} only reads the file.
  *
  * <p>Exit codes: 0 success; 2 a user error (missing environment, bad input, refused tuples, unknown
- * stored ids, a log path that cannot be opened, the graph behind {@code --at-least}); 1 a broken log
- * (a malformed line, or the log file failing to read or write). An assert the graph refuses is
- * skipped, not an error: {@code assert} warns about it on stderr.
+ * stored ids, a log path that cannot be opened, a Disposable log, the graph behind
+ * {@code --at-least}); 1 a broken log (a malformed line, or the log file failing to read or write).
+ * An assert the graph skips anyway is not an error: {@code assert} warns about it on stderr.
  */
 public final class Cli {
 
     static final String USAGE = """
             usage:
-              khora assert '<json>'
+              khora assert '<json>' | khora assert --file PATH
                   tuples: [[identity], [identity, attribute, value], ...]; prints <event id> <position>
-              khora query --kind K [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD] [--at-least N] [--json]
+                  a value {"class": "LABEL"} is a ref to the stored class with that label
+              khora query --type CLASS [--scope SCOPE] [--time-attr A --from YYYY-MM-DD --to YYYY-MM-DD]
+                          [--at-least N] [--json]
+                  CLASS and SCOPE are labels; instances of subclasses of CLASS are found too
               khora query --related-to ID --via ATTRIBUTE [--at-least N] [--json]
                   prints the things found as text; --json prints the result as one JSON line
               khora log [--from N]
@@ -64,12 +74,14 @@ public final class Cli {
             exit codes:
               0  success
               2  a user error: bad input, refused tuples, missing KHORA_ACTOR, an unusable KHORA_LOG,
-                 an unknown stored id, the graph behind --at-least
+                 a log not started by the core seed (Disposable log: delete it), an unknown stored id,
+                 an ambiguous label, the graph behind --at-least
               1  a broken log: a malformed line, or the file failing to read or write""";
 
     static final String HELP_HINT = "run \"khora help\" for usage";
 
     private static final Actor GRAPH = new Actor("khora:graph", Optional.empty());
+    private static final Actor ONTOLOGY = new Actor("khora:ontology", Optional.empty());
 
     /** A mistake in what the user gave; exit code 2. */
     private static final class UserError extends RuntimeException {
@@ -111,6 +123,11 @@ public final class Cli {
                 }
             }
             return 0;
+        } catch (RefusedException e) {
+            for (Refusal r : e.refusals()) {
+                err.println("assert refused: tuple " + r.tupleIndex() + ": " + r.reason());
+            }
+            return 2;
         } catch (UserError e) {
             err.println("khora: " + e.getMessage());
             err.println(USAGE);
@@ -124,17 +141,19 @@ public final class Cli {
     // ---- commands ----
 
     private void assertCommand(List<String> args) {
-        if (args.size() != 1) {
-            throw new UserError("assert takes one JSON argument");
+        boolean file = args.size() == 2 && args.getFirst().equals("--file");
+        if (!file && (args.size() != 1 || args.getFirst().equals("--file"))) {
+            throw new UserError("assert takes one JSON argument, or --file PATH");
         }
         Actor actor = actor();
+        JsonNode root = parse(file ? readFile(args.get(1)) : args.getFirst());
+        Run run = open(actor);
         List<Tuple> tuples;
         try {
-            tuples = TupleJson.read(args.getFirst());
+            tuples = TupleJson.read(root, run.graph()::classNamed);
         } catch (IllegalArgumentException e) {
             throw new UserError("assert refused: " + e.getMessage());
         }
-        Run run = open(actor);
         requireStored(tuples, run.graph());
         Receipt r = run.khora().assertTuples(tuples, Optional.of(clock.instant()));
         out.println(r.id() + " " + r.position());
@@ -147,14 +166,19 @@ public final class Cli {
             args = new ArrayList<>(args);
             args.remove("--json");
         }
-        Map<String, String> flags =
-                flags(args, Set.of("--kind", "--time-attr", "--from", "--to", "--related-to", "--via", "--at-least"));
+        Map<String, String> flags = flags(args,
+                Set.of("--type", "--scope", "--time-attr", "--from", "--to", "--related-to", "--via", "--at-least"));
         long atLeast = flags.containsKey("--at-least") ? number("--at-least", flags.get("--at-least")) : 0;
         Query query = query(flags);
         Actor actor = actor();
+        Run run = open(actor);
+        // Khora checks this too, but labels must resolve against a graph that has reached --at-least.
+        long applied = run.surface().appliedPosition();
+        if (applied < atLeast) {
+            throw new UserError("the log is applied up to position " + applied + ", query needs at least " + atLeast);
+        }
         Result result;
         try {
-            Run run = open(actor);
             result = run.khora().query(resolve(query, run.graph()), atLeast);
         } catch (IllegalStateException e) {
             throw new UserError(e.getMessage());
@@ -184,19 +208,30 @@ public final class Cli {
     private record Run(Khora khora, Graph graph, GraphSurface surface) {}
 
     private Run open(Actor actor) {
-        Engine engine = new Engine(openLog(), clock);
+        FileEventLog log = openLog();
+        Engine engine = new Engine(log, clock);
+        CoreOntologySurface core = new CoreOntologySurface(engine, ONTOLOGY);
+        engine.register(core, engine.lastPosition() + 1);
+        try {
+            core.ensureSeeded(log);
+        } catch (IllegalStateException e) {
+            throw new UserError("KHORA_LOG " + logPath() + ": " + e.getMessage());
+        }
         Graph graph = new Graph();
         GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
         engine.register(surface, 1);
-        Khora khora = new Khora(engine, actor, clock, surface::appliedPosition);
+        Khora khora = new Khora(engine, actor, clock, surface::appliedPosition, graph, Optional.empty());
         engine.register(khora, engine.lastPosition() + 1);
         return new Run(khora, graph, surface);
     }
 
     /**
      * Refuses tuples naming a stored id the caught-up graph does not have: a {@code retracted}
-     * identity must be a stored statement, any other identity or ref target a stored thing. So an
-     * assert the graph would skip is not logged.
+     * identity must be a stored statement, any other identity or ref target a stored thing. The
+     * ontology check does not look at {@code retracted} tuples, nor at ref targets of a property
+     * with no range; so an assert the graph would skip is not logged.
+     *
+     * @throws RefusedException naming the first such tuple
      */
     private static void requireStored(List<Tuple> tuples, Graph graph) {
         for (int n = 0; n < tuples.size(); n++) {
@@ -204,14 +239,17 @@ public final class Cli {
             if (t.identity() instanceof Id(String id)) {
                 boolean retract = t.attribute().orElse("").equals(Tuples.RETRACTED);
                 if (retract ? !graph.hasStatement(id) : !graph.hasThing(id)) {
-                    throw new UserError("assert refused: tuple " + n + ": no stored "
-                            + (retract ? "statement " : "thing ") + id);
+                    throw refused(n, "no stored " + (retract ? "statement " : "thing ") + id);
                 }
             }
             if (t.value().orElse(null) instanceof Ref(Id(String target)) && !graph.hasThing(target)) {
-                throw new UserError("assert refused: tuple " + n + ": no stored thing " + target);
+                throw refused(n, "no stored thing " + target);
             }
         }
+    }
+
+    private static RefusedException refused(int tuple, String reason) {
+        return new RefusedException(List.of(new Refusal(tuple, reason)));
     }
 
     /** The file log at {@code KHORA_LOG}; a path that is not usable as a log file is a user error. */
@@ -237,6 +275,24 @@ public final class Cli {
         String reason = surface.refused().get(id);
         if (reason != null) {
             err.println("warning: the graph skipped this event: " + reason);
+        }
+    }
+
+    // ---- input ----
+
+    private static JsonNode parse(String json) {
+        try {
+            return TupleJson.parse(json);
+        } catch (IllegalArgumentException e) {
+            throw new UserError("assert refused: " + e.getMessage());
+        }
+    }
+
+    private static String readFile(String name) {
+        try {
+            return Files.readString(Path.of(name));
+        } catch (IOException | InvalidPathException e) {
+            throw new UserError("cannot read --file " + name + ": " + e.getMessage());
         }
     }
 
@@ -278,18 +334,18 @@ public final class Cli {
     }
 
     private Query query(Map<String, String> flags) {
-        boolean byKind = flags.containsKey("--kind");
+        boolean byType = flags.containsKey("--type");
         boolean related = flags.containsKey("--related-to") || flags.containsKey("--via");
-        if (byKind == related) {
-            throw new UserError("query needs either --kind or --related-to with --via");
+        if (byType == related) {
+            throw new UserError("query needs either --type or --related-to with --via");
         }
         if (related) {
             if (!flags.containsKey("--related-to") || !flags.containsKey("--via")) {
                 throw new UserError("--related-to and --via go together");
             }
-            for (String f : List.of("--time-attr", "--from", "--to")) {
+            for (String f : List.of("--scope", "--time-attr", "--from", "--to")) {
                 if (flags.containsKey(f)) {
-                    throw new UserError(f + " applies to --kind only");
+                    throw new UserError(f + " applies to --type only");
                 }
             }
             return new Query.RelatedTo(flags.get("--related-to"), flags.get("--via"));
@@ -300,26 +356,26 @@ public final class Cli {
         if ((from.isPresent() || to.isPresent()) && timeAttribute.isEmpty()) {
             throw new UserError("--from and --to need --time-attr");
         }
-        // The class label stands in the id slot until resolve swaps in the stored class id.
-        return new Query.ByType(flags.get("--kind"), Optional.empty(), timeAttribute, from, to);
+        // The class and scope labels stand in the id slots until resolve swaps in the stored ids.
+        return new Query.ByType(flags.get("--type"), Optional.ofNullable(flags.get("--scope")), timeAttribute, from, to);
     }
 
     /**
-     * The query with its class label resolved to the stored class id. A label no class has keeps
-     * the label, which names no stored thing, so the query finds nothing. An ambiguous label is a
-     * user error.
+     * The query with its class and scope labels resolved to the stored ids. A label nothing has
+     * keeps the label, which names no stored thing, so the query finds nothing. An ambiguous label
+     * is a user error naming every id that has it.
      */
     private static Query resolve(Query query, Graph graph) {
         if (!(query instanceof Query.ByType b)) {
             return query;
         }
-        String classId;
         try {
-            classId = graph.classNamed(b.classId()).orElse(b.classId());
+            String classId = graph.classNamed(b.classId()).orElse(b.classId());
+            Optional<String> scopeId = b.scopeId().map(s -> graph.scopeNamed(s).orElse(s));
+            return new Query.ByType(classId, scopeId, b.timeAttribute(), b.from(), b.to());
         } catch (IllegalArgumentException e) {
             throw new UserError(e.getMessage());
         }
-        return new Query.ByType(classId, b.scopeId(), b.timeAttribute(), b.from(), b.to());
     }
 
     /** The start of the day {@code date} in the clock's zone. */

@@ -1,0 +1,84 @@
+[
+ ["_:Test"],
+ ["_:Test", "type", {"class": "Scope"}],
+ ["_:Test", "label", {"text": "Test"}],
+
+ ["_:Occurrence"],
+ ["_:Occurrence", "type", {"class": "Class"}],
+ ["_:Occurrence", "label", {"text": "Occurrence"}],
+ ["_:Occurrence", "member_of", {"ref": "_:Test"}],
+
+ ["_:Object"],
+ ["_:Object", "type", {"class": "Class"}],
+ ["_:Object", "label", {"text": "Object"}],
+ ["_:Object", "member_of", {"ref": "_:Test"}],
+
+ ["_:Meal"],
+ ["_:Meal", "type", {"class": "Class"}],
+ ["_:Meal", "label", {"text": "Meal"}],
+ ["_:Meal", "subClassOf", {"ref": "_:Occurrence"}],
+ ["_:Meal", "member_of", {"ref": "_:Test"}],
+
+ ["_:Product"],
+ ["_:Product", "type", {"class": "Class"}],
+ ["_:Product", "label", {"text": "Product"}],
+ ["_:Product", "subClassOf", {"ref": "_:Object"}],
+ ["_:Product", "member_of", {"ref": "_:Test"}],
+
+ ["_:Note"],
+ ["_:Note", "type", {"class": "Class"}],
+ ["_:Note", "label", {"text": "Note"}],
+ ["_:Note", "member_of", {"ref": "_:Test"}],
+
+ ["_:Box"],
+ ["_:Box", "type", {"class": "Class"}],
+ ["_:Box", "label", {"text": "Box"}],
+ ["_:Box", "member_of", {"ref": "_:Test"}],
+
+ ["_:Crate"],
+ ["_:Crate", "type", {"class": "Class"}],
+ ["_:Crate", "label", {"text": "Crate"}],
+ ["_:Crate", "member_of", {"ref": "_:Test"}],
+
+ ["_:Item"],
+ ["_:Item", "type", {"class": "Class"}],
+ ["_:Item", "label", {"text": "Item"}],
+ ["_:Item", "member_of", {"ref": "_:Test"}],
+
+ ["_:eaten_at"],
+ ["_:eaten_at", "type", {"class": "Property"}],
+ ["_:eaten_at", "label", {"text": "eaten_at"}],
+ ["_:eaten_at", "domain", {"ref": "_:Meal"}],
+ ["_:eaten_at", "range", {"class": "Instant"}],
+ ["_:eaten_at", "maxCount", {"number": 1}],
+ ["_:eaten_at", "member_of", {"ref": "_:Test"}],
+
+ ["_:grams"],
+ ["_:grams", "type", {"class": "Property"}],
+ ["_:grams", "label", {"text": "grams"}],
+ ["_:grams", "domain", {"ref": "_:Meal"}],
+ ["_:grams", "range", {"class": "Number"}],
+ ["_:grams", "maxCount", {"number": 1}],
+ ["_:grams", "member_of", {"ref": "_:Test"}],
+
+ ["_:contains"],
+ ["_:contains", "type", {"class": "Property"}],
+ ["_:contains", "label", {"text": "contains"}],
+ ["_:contains", "domain", {"ref": "_:Meal"}],
+ ["_:contains", "range", {"ref": "_:Product"}],
+ ["_:contains", "member_of", {"ref": "_:Test"}],
+
+ ["_:holds"],
+ ["_:holds", "type", {"class": "Property"}],
+ ["_:holds", "label", {"text": "holds"}],
+ ["_:holds", "domain", {"ref": "_:Box"}],
+ ["_:holds", "range", {"ref": "_:Item"}],
+ ["_:holds", "member_of", {"ref": "_:Test"}],
+
+ ["_:weight"],
+ ["_:weight", "type", {"class": "Property"}],
+ ["_:weight", "label", {"text": "weight"}],
+ ["_:weight", "domain", {"ref": "_:Box"}],
+ ["_:weight", "range", {"class": "Number"}],
+ ["_:weight", "member_of", {"ref": "_:Test"}]
+]
