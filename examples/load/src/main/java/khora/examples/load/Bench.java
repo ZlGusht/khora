@@ -377,7 +377,7 @@ public final class Bench {
         }
         md.append("\n## How the times were measured\n\n");
         md.append("- write: wall time of the asserts (groups of `--batch` records, one `assertAll` per domain per group) through five checked `Khora.forSystem` handles into a ")
-                .append("`FileEventLog`, after the ontologies and the 10 exercises and 5 materials were loaded; ")
+                .append("`FileEventLog`, after the ontologies, the 10 exercises, the 5 materials and the Mountains catalog were loaded; ")
                 .append("the limit is ").append(limit.toSeconds() % 60 == 0 ? limit.toMinutes() + " minute(s)" : limit.toSeconds() + " seconds")
                 .append(" per size, checked before each group.\n");
         md.append("- start: in process, once per size: open the log, a fresh Engine, Graph and GraphSurface, ")

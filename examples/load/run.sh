@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # The load test: builds the khora CLI and the bench, runs the bench, times the CLI on each size's log.
-#   bash examples/load/run.sh                    sizes 10000,100000,1000000, 15 minutes write limit per size
+#   bash examples/load/run.sh                    sizes 10000,100000,500000, 15 minutes write limit per size
 #   bash examples/load/run.sh 1000,2000 1        sizes and the limit in minutes, e.g. for a quick check
 # BATCH=n sets the records per group (default 1000).
 # TRACK_POINTS=n sets the TrackPoints of a tracked outing (default 20).
-# BENCH_XMX sets the bench's heap (default 16g): the 1000000 size needs well over 8g. The CLI keeps its default heap.
+# BENCH_XMX sets the bench's heap (default 16g): 1000000 at 20 track points needs about 21 GB at replay (TRACK_POINTS=0 or a bigger machine). The CLI keeps its default heap.
 # Results: examples/load/build/results.md (not committed). Works from any directory.
 set -u
 cd "$(dirname "$0")/../.."
 
-SIZES=${1:-10000,100000,1000000}
+SIZES=${1:-10000,100000,500000}
 LIMIT=${2:-15}
 KHORA="$PWD/src/cli/build/install/khora/bin/khora"
 BENCH="$PWD/examples/load/build/install/load-bench/bin/load-bench"

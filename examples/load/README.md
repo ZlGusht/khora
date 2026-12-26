@@ -10,7 +10,7 @@ Fitness and Sleep both have a class `Session`, on purpose. Records are written t
 (`Khora.forSystem`, one system per domain); in a fixed order, with seed 42, the mix is the 12-record cycle
 `S N S F M S N S F S W M`: 5 Sleep, 2 Nutrition, 2 Fitness, 2 Mountains and 1 Workshop in every 12.
 
-Mountains is a catalog (5 mountains, 6 platforms, 5 bikes, vehicles, backpacks and items, 40 routes) plus one
+Mountains is a catalog (5 mountains, 6 platforms, 10 bikes, 8 vehicles, 6 backpacks, 12 items, 40 routes) plus one
 Outing per record on a random catalog route. Every second outing is tracked: a Track and `--track-points N`
 TrackPoints (default 20) go in its draft, and every tenth tracked outing also creates an own Route
 (`from_track`) in the same draft. `after_night` falls on the same outings as the tracking from the second group on; in the first group
@@ -46,7 +46,7 @@ Two questions are not asked, because `Query` has only `ByType` (class, scope, a 
 
 - "backpacks over 30 L": there is no number filter, so the bench asks for all backpacks;
 - "routes imported from Komoot": `RelatedTo(thing, attribute)` follows the attribute from the given thing
-  forward (the things its `attribute` values point to), so `RelatedTo(komoot, source)` answers nothing; there is
+  forward (the things its `attribute` values point to; the Javadoc of `Query.RelatedTo` says the reverse), so `RelatedTo(komoot, source)` answers nothing; there is
   no way to ask for the things that point to Komoot, and the row is left out.
 
 ## Memory of the tracks
@@ -56,6 +56,20 @@ TrackPoint six (`type`, `in_track`, `lat`, `lon`, `ele_m`, `at`). At N = 20 that
 statements. One outing in two is tracked and one record in six is an outing, so one tracked outing falls in each
 12-record cycle. Raise or lower N with `--track-points N` or `TRACK_POINTS=n bash run.sh`. Size the heap
 (`BENCH_XMX`) from the statements column of the Sizes table.
+
+Measured at N = 20 (heap after GC, linear in the number of records): about 32.5 statements, 11.5 KB of graph and
+20.7 KB of replay peak per record. The replay is the peak because `FileEventLog.readFrom` returns the whole parsed log
+as a list beside the growing graph. At N = 5 it is about 23.7 statements, 8.8 KB of graph and 15.6 KB of peak.
+
+| records | N | graph | replay peak | fits `-Xmx16g` |
+|---|---|---|---|---|
+| 100 000 | 20 | about 1.2 GB | about 2.1 GB | yes |
+| 1 000 000 | 20 | about 11.5 GB | about 20.7 GB | no (out of memory while replaying) |
+| 1 000 000 | 5 | about 8.8 GB | about 15.6 GB | at the edge |
+
+So the default sizes stop at 500 000. To run 1 000 000 use `TRACK_POINTS=0` (no tracks) or a bigger machine. The
+largest size that fits 16g at N = 20 is about 600 000 records. The CLI runs with its default heap and replays the
+same way, so expect it to fail above roughly 290 000 records at N = 20.
 
 ## Groups
 
@@ -76,12 +90,12 @@ Two things differ from batch 1:
 
 ## Run
 
-    bash examples/load/run.sh                   # the full sizes, about an hour or more
+    bash examples/load/run.sh                   # sizes 10000,100000,500000, about an hour or more
     bash examples/load/run.sh 1000,2000 1      # sizes, then the write limit in minutes: a quick check
 
 It works from any directory, builds the CLI and the bench itself and runs the bench with the heap
-`BENCH_XMX` gives, `16g` by default (for example `BENCH_XMX=12g bash examples/load/run.sh`). The 1000000 size at
-batch 1000 needs well over 8 GB: the graph alone is about 8 GB, and the replay peaks higher. The CLI runs with its
+`BENCH_XMX` gives, `16g` by default (for example `BENCH_XMX=12g bash examples/load/run.sh`). The 1 000 000 size at 20
+track points needs about 21 GB at replay (see "Memory of the tracks"), so it is not in the default sizes. The CLI runs with its
 default heap; when it fails at a size, the CLI start table records its exit code and the first stderr line. That
 is a finding about the CLI, not a failure of the bench.
 The result is `examples/load/build/results.md`. Results are not committed; copy them where they are kept.
