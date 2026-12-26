@@ -1,5 +1,6 @@
 plugins {
     `java-library`
+    application
 }
 
 dependencies {
@@ -11,4 +12,9 @@ dependencies {
 
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+application {
+    mainClass.set("khora.examples.load.Bench")
+    applicationName = "load-bench"
 }

@@ -1,0 +1,332 @@
+package khora.examples.load;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import khora.engine.Engine;
+import khora.event.Actor;
+import khora.event.EventJson;
+import khora.event.Query;
+import khora.event.Result;
+import khora.graph.Graph;
+import khora.graph.GraphSurface;
+import khora.log.file.FileEventLog;
+import khora.ontology.CoreOntologySurface;
+import khora.sdk.Khora;
+
+/**
+ * The load bench: per size, writes records into a fresh log with {@link Generator}, then measures the
+ * log, a replay of it into a fresh graph, six queries and the heap, and writes a Markdown table.
+ * Each size's log stays at {@code <work>/<size>/events.jsonl} so {@code run.sh} can time the CLI on it.
+ */
+public final class Bench {
+
+    private static final Instant DAY_START = Instant.parse("2026-01-01T00:00:00Z");
+    private static final int RUNS = 5;
+
+    private Bench() {}
+
+    /** What one size measured; {@code failure} is empty when the size finished. */
+    private record Sized(int size, Optional<String> failure, int written, boolean stoppedAtLimit, Duration writeTook,
+            long bytes, long events, long statements, Duration start, long heapBytes, List<QueryRow> queries,
+            String sessionNote, String workoutNote) {}
+
+    private record QueryRow(String name, long medianNanos, int things, long answerBytes, long resultBytes) {}
+
+    /**
+     * Runs every size and writes the results to {@code results}.
+     *
+     * @return 0
+     */
+    public static int run(List<Integer> sizes, Duration limit, Path workDir, Path results, PrintStream out) {
+        Path root = repoRoot();
+        List<Sized> done = new ArrayList<>();
+        for (int size : sizes) {
+            out.println("size " + size + " ...");
+            Sized s = one(root, size, limit, workDir.resolve(Integer.toString(size)).resolve("events.jsonl"), out);
+            done.add(s);
+            out.println("size " + size + ": " + s.failure().orElse(s.written() + " records"));
+            write(results, done, limit);
+        }
+        write(results, done, limit);
+        out.println("results: " + results);
+        return 0;
+    }
+
+    private static Sized one(Path root, int size, Duration limit, Path log, PrintStream out) {
+        try {
+            Files.createDirectories(log.getParent());
+            Files.deleteIfExists(log);
+            Generator.Written w = write(root, log, size, limit);
+            out.println("  written " + w.records() + " in " + w.took().toMillis() + " ms");
+            long bytes = Files.size(log);
+            long events = lines(log);
+            return measure(size, log, w, bytes, events);
+        } catch (OutOfMemoryError e) {
+            return failed(size, "out of memory");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static Sized failed(int size, String why) {
+        return new Sized(size, Optional.of(why), 0, false, Duration.ZERO, 0, 0, 0, Duration.ZERO, 0, List.of(), "",
+                "");
+    }
+
+    /** Written in its own frame so the generator and its graph are unreachable afterwards. */
+    private static Generator.Written write(Path root, Path log, int size, Duration limit) {
+        Generator gen = Generator.open(root, log, Clock.systemUTC());
+        return gen.write(size, limit);
+    }
+
+    private static Sized measure(int size, Path log, Generator.Written w, long bytes, long events) {
+        Clock clock = Clock.systemUTC();
+        long t0 = System.nanoTime();
+        FileEventLog file = new FileEventLog(log);
+        Engine engine = new Engine(file, clock);
+        CoreOntologySurface core = new CoreOntologySurface(engine, new Actor("khora:ontology", Optional.empty()));
+        engine.register(core, engine.lastPosition() + 1);
+        core.ensureSeeded(file);
+        Graph graph = new Graph();
+        GraphSurface surface = new GraphSurface(graph, engine, new Actor("khora:graph", Optional.empty()));
+        engine.register(surface, 1);
+        Duration start = Duration.ofNanos(System.nanoTime() - t0);
+        System.gc();
+        Runtime rt = Runtime.getRuntime();
+        long heap = rt.totalMemory() - rt.freeMemory();
+
+        Khora khora = new Khora(engine, new Actor("bench", Optional.empty()), clock, graph, surface::appliedPosition,
+                graph, Optional.empty());
+        engine.register(khora, engine.lastPosition() + 1);
+
+        String ns = graph.scopeNamed("Nutrition").orElseThrow();
+        String fs = graph.scopeNamed("Fitness").orElseThrow();
+        String ss = graph.scopeNamed("Sleep").orElseThrow();
+        String ws = graph.scopeNamed("Workshop").orElseThrow();
+        String meal = Domains.classIn(graph, "Meal", ns);
+        Optional<Instant> from = Optional.of(DAY_START);
+        Optional<Instant> to = Optional.of(DAY_START.plus(Duration.ofDays(1)));
+        List<QueryRow> rows = new ArrayList<>();
+        rows.add(timed(khora, log, "one day of meals",
+                new Query.ByType(meal, Optional.of(ns), Optional.of("eaten_at"), from, to)));
+        rows.add(timed(khora, log, "one day of nights", new Query.ByType(Domains.classIn(graph, "Night", ss),
+                Optional.of(ss), Optional.of("went_to_bed_at"), from, to)));
+        rows.add(timed(khora, log, "all exercises", plain(Domains.classIn(graph, "Exercise", fs), fs)));
+        rows.add(timed(khora, log, "all cabinets", plain(Domains.classIn(graph, "Cabinet", ws), ws)));
+        rows.add(timed(khora, log, "every meal", plain(meal, ns)));
+        Query workouts = plain(Domains.classIn(graph, "Workout", fs), fs);
+        rows.add(timed(khora, log, "all workouts (after_meal expanded)", workouts));
+        Result workoutResult = khora.query(workouts, 0);
+        int withMeal = 0;
+        int expandedMeals = 0;
+        for (Result.Thing t : workoutResult.things()) {
+            if (!t.attributes().getOrDefault("after_meal", List.of()).isEmpty()) {
+                withMeal++;
+                for (Result.Thing e : t.expanded().values()) {
+                    if (e.attributes().containsKey("eaten_at")) {
+                        expandedMeals++;
+                    }
+                }
+            }
+        }
+        String workoutNote = workoutResult.things().size() + " workouts, " + withMeal
+                + " with after_meal, " + expandedMeals + " of those expanded to a Meal of Nutrition";
+        String sessionNote;
+        try {
+            sessionNote = "resolved to " + graph.classNamed("Session").orElse("(none)");
+        } catch (IllegalArgumentException e) {
+            sessionNote = "refused: " + e.getMessage();
+        }
+        return new Sized(size, Optional.empty(), w.records(), w.stoppedAtLimit(), w.took(), bytes, events,
+                w.statements(), start, heap, rows, sessionNote, workoutNote);
+    }
+
+    private static Query plain(String classId, String scope) {
+        return new Query.ByType(classId, Optional.of(scope), Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    private static QueryRow timed(Khora khora, Path log, String name, Query q) {
+        long[] nanos = new long[RUNS];
+        Result result = null;
+        long answerBytes = 0;
+        for (int i = 0; i < RUNS; i++) {
+            long t = System.nanoTime();
+            result = khora.query(q, 0);
+            nanos[i] = System.nanoTime() - t;
+            answerBytes = lastLineBytes(log);
+        }
+        Arrays.sort(nanos);
+        long resultBytes = EventJson.write(result).getBytes(StandardCharsets.UTF_8).length;
+        return new QueryRow(name, nanos[RUNS / 2], result.things().size(), answerBytes, resultBytes);
+    }
+
+    /** The bytes of the last line of the file, without its newline: the Answer just logged. */
+    private static long lastLineBytes(Path log) {
+        try (RandomAccessFile f = new RandomAccessFile(log.toFile(), "r")) {
+            long end = f.length() - 1;
+            long pos = end - 1;
+            while (pos >= 0) {
+                f.seek(pos);
+                if (f.read() == '\n') {
+                    break;
+                }
+                pos--;
+            }
+            return end - (pos + 1);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static long lines(Path log) throws IOException {
+        long n = 0;
+        byte[] buf = new byte[1 << 16];
+        try (InputStream in = Files.newInputStream(log)) {
+            int r;
+            while ((r = in.read(buf)) > 0) {
+                for (int i = 0; i < r; i++) {
+                    if (buf[i] == '\n') {
+                        n++;
+                    }
+                }
+            }
+        }
+        return n;
+    }
+
+    // ---- the Markdown ----
+
+    private static void write(Path results, List<Sized> done, Duration limit) {
+        StringBuilder md = new StringBuilder();
+        md.append("# Load test results\n\n");
+        md.append("## Sizes\n\n");
+        md.append("| size | status | records written | write s | records/s | log MB | events | statements |")
+                .append(" start s (once) | heap MB after GC |\n");
+        md.append("|---|---|---|---|---|---|---|---|---|---|\n");
+        for (Sized s : done) {
+            if (s.failure().isPresent()) {
+                md.append("| ").append(s.size()).append(" | ").append(s.failure().get())
+                        .append(" | - | - | - | - | - | - | - | - |\n");
+                continue;
+            }
+            double secs = s.writeTook().toNanos() / 1e9;
+            md.append(String.format(Locale.ROOT, "| %d | %s | %d | %.1f | %.0f | %.1f | %d | %d | %.2f | %.0f |%n",
+                    s.size(),
+                    s.stoppedAtLimit() ? "stopped at limit after " + s.written() + " records" : "finished",
+                    s.written(), secs, secs > 0 ? s.written() / secs : 0, s.bytes() / 1e6, s.events(),
+                    s.statements(), s.start().toNanos() / 1e9, s.heapBytes() / 1e6));
+        }
+        md.append("\n## Queries\n\n");
+        md.append("Time is the median of ").append(RUNS).append(" runs. Answer bytes: the Answer line in the log. ")
+                .append("Result bytes: the same Result as JSON.\n\n");
+        md.append("| size | query | median ms | things | answer bytes | Result bytes |\n");
+        md.append("|---|---|---|---|---|---|\n");
+        for (Sized s : done) {
+            for (QueryRow q : s.queries()) {
+                md.append(String.format(Locale.ROOT, "| %d | %s | %.2f | %d | %d | %d |%n", s.size(), q.name(),
+                        q.medianNanos() / 1e6, q.things(), q.answerBytes(), q.resultBytes()));
+            }
+        }
+        md.append("\n## How the times were measured\n\n");
+        md.append("- write: wall time of the asserts through four checked `Khora.forSystem` handles into a ")
+                .append("`FileEventLog`, after the ontologies and the 10 exercises and 5 materials were loaded; ")
+                .append("the limit is ").append(limit.toSeconds() % 60 == 0 ? limit.toMinutes() + " minute(s)" : limit.toSeconds() + " seconds")
+                .append(" per size, checked before each record.\n");
+        md.append("- start: in process, once per size: open the log, a fresh Engine, Graph and GraphSurface, ")
+                .append("replay from position 1.\n");
+        md.append("- queries: median of ").append(RUNS).append(" runs on that replayed graph through a checked ")
+                .append("Khora handle, so each run logs a Read and an Answer; the log's size, events and ")
+                .append("statements were measured before the queries.\n");
+        md.append("- heap: used heap after `System.gc()` right after the replay.\n");
+        md.append("- events: lines of the log, ontology loads included; statements: attribute tuples of the ")
+                .append("record asserts.\n");
+        md.append("- the CLI start column is added by `run.sh`.\n");
+        md.append("\n## Findings\n\n");
+        int n = 1;
+        md.append(n++).append(". `FileEventLog.append` reads the whole file and fsyncs on every append, so ")
+                .append("writing slows as the log grows. Measured: ");
+        for (Sized s : done) {
+            if (s.failure().isEmpty() && s.writeTook().toNanos() > 0) {
+                md.append(String.format(Locale.ROOT, "%d records at %.0f records/s, ", s.written(),
+                        s.written() / (s.writeTook().toNanos() / 1e9)));
+            }
+        }
+        md.append("(write wall time only, the ontology load excluded).\n");
+        for (Sized s : done) {
+            if (s.stoppedAtLimit()) {
+                md.append(n++).append(". Size ").append(s.size()).append(" stopped at the limit after ")
+                        .append(s.written()).append(" records (")
+                        .append(String.format(Locale.ROOT, "%.0f", s.written() / (s.writeTook().toNanos() / 1e9)))
+                        .append(" records/s); everything else was measured on those.\n");
+            }
+        }
+        for (Sized s : done) {
+            if (s.failure().isPresent()) {
+                md.append(n++).append(". Size ").append(s.size()).append(": ").append(s.failure().get()).append(".\n");
+            }
+        }
+        for (Sized s : done) {
+            if (s.failure().isEmpty()) {
+                md.append(n++).append(". Session in two scopes, size ").append(s.size())
+                        .append(": `graph.classNamed(\"Session\")` ").append(s.sessionNote()).append("\n");
+                md.append(n++).append(". Workout query, size ").append(s.size()).append(": ")
+                        .append(s.workoutNote()).append(".\n");
+            }
+        }
+        try {
+            Files.createDirectories(results.toAbsolutePath().getParent());
+            Files.writeString(results, md.toString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static Path repoRoot() {
+        Path p = Path.of("").toAbsolutePath();
+        while (p != null && !Files.exists(p.resolve("examples/upper.json"))) {
+            p = p.getParent();
+        }
+        if (p == null) {
+            throw new IllegalStateException("not inside the khora repository: no examples/upper.json above "
+                    + Path.of("").toAbsolutePath());
+        }
+        return p;
+    }
+
+    /** {@code --sizes 10000,100000 --limit-minutes 15 --work DIR --out FILE}. */
+    public static void main(String[] args) {
+        List<Integer> sizes = List.of(10_000, 100_000, 1_000_000);
+        double minutes = 15;
+        Path root = repoRoot();
+        Path work = root.resolve("examples/load/build/work");
+        Path out = root.resolve("examples/load/build/results.md");
+        for (int i = 0; i + 1 < args.length; i += 2) {
+            String v = args[i + 1];
+            switch (args[i]) {
+                case "--sizes" -> sizes = Arrays.stream(v.split(",")).map(String::trim).map(Integer::parseInt).toList();
+                case "--limit-minutes" -> minutes = Double.parseDouble(v);
+                case "--work" -> work = Path.of(v).toAbsolutePath();
+                case "--out" -> out = Path.of(v).toAbsolutePath();
+                default -> {
+                    System.err.println("bench: unknown flag " + args[i]);
+                    System.exit(2);
+                }
+            }
+        }
+        System.exit(run(sizes, Duration.ofMillis((long) (minutes * 60_000)), work, out, System.out));
+    }
+}

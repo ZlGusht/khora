@@ -1,0 +1,34 @@
+# Load test
+
+A generator and a bench that put a mix of records into a file log and measure what it costs. It is an
+example module (`:examples:load`); nothing in `src/` knows about it.
+
+## What it measures
+
+Four domains beside the upper sample: Nutrition (the existing example), Fitness, Sleep and Workshop. Fitness
+and Sleep both have a class `Session`, on purpose. Records are written through the checked SDK
+(`Khora.forSystem`, one system per domain); the mix is 50% Sleep, 20% Nutrition, 20% Fitness, 10% Workshop, in
+a fixed order, with seed 42.
+
+Per size (default 10 000, 100 000 and 1 000 000 records, each on a fresh log):
+
+- write time and records per second, with a write limit per size (default 15 minutes); a size that hits it
+  stops, says so in the table, and the rest is measured on what was written;
+- start: opening the log and replaying it into a fresh graph, in process (once);
+- CLI start: the wall time of one `khora query --type Meal --scope Nutrition`, timed by `run.sh`;
+- six queries (one day of meals, one day of nights, all exercises, all cabinets, every meal, all workouts with
+  `after_meal` expanded), each the median of 5 runs, with the bytes of the Answer line in the log and of the
+  same Result as JSON;
+- log size, events, statements and the heap used after a GC.
+
+`Bench` leaves each size's log at `build/work/<size>/events.jsonl`; `run.sh` then times the installed CLI on
+it and appends the CLI column and the CLI findings (including what `khora query --type Session` prints) to
+`results.md`.
+
+## Run
+
+    bash examples/load/run.sh                   # the full sizes, about an hour or more
+    bash examples/load/run.sh 1000,2000 1      # sizes, then the write limit in minutes: a quick check
+
+It works from any directory, builds the CLI and the bench itself and runs the bench with `-Xmx8g`.
+The result is `examples/load/build/results.md`. Results are not committed; copy them where they are kept.

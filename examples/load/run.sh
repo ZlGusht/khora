@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The load test: builds the khora CLI and the bench, runs the bench, times the CLI on each size's log.
+#   bash examples/load/run.sh                    sizes 10000,100000,1000000, 15 minutes write limit per size
+#   bash examples/load/run.sh 1000,2000 1        sizes and the limit in minutes, e.g. for a quick check
+# Results: examples/load/build/results.md (not committed). Works from any directory.
+set -u
+cd "$(dirname "$0")/../.."
+
+SIZES=${1:-10000,100000,1000000}
+LIMIT=${2:-15}
+KHORA="$PWD/src/cli/build/install/khora/bin/khora"
+BENCH="$PWD/examples/load/build/install/load-bench/bin/load-bench"
+WORK="$PWD/examples/load/build/work"
+RESULTS="$PWD/examples/load/build/results.md"
+
+./gradlew -q :cli:installDist :examples:load:installDist || exit 1
+
+rm -rf "$WORK"
+JAVA_OPTS=-Xmx8g "$BENCH" --sizes "$SIZES" --limit-minutes "$LIMIT" --work "$WORK" --out "$RESULTS" || exit 1
+
+export KHORA_ACTOR=Ic
+{
+    echo
+    echo "## CLI start"
+    echo
+    echo "Wall time of one \`khora query --type Meal --scope Nutrition\` (a new JVM, the log opened and replayed,"
+    echo "the query answered and printed), on each size's log after the bench, with the default heap."
+    echo
+    echo "| size | wall s | exit | lines printed |"
+    echo "|---|---|---|---|"
+} >> "$RESULTS"
+for size in ${SIZES//,/ }; do
+    log="$WORK/$size/events.jsonl"
+    [ -f "$log" ] || { echo "| $size | - | no log | - |" >> "$RESULTS"; continue; }
+    start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+    lines=$(KHORA_LOG="$log" "$KHORA" query --type Meal --scope Nutrition 2>/dev/null | wc -l | tr -d ' ')
+    code=${PIPESTATUS[0]}
+    end=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+    echo "| $size | $(perl -e "printf '%.2f', $end - $start") | $code | $lines |" >> "$RESULTS"
+done
+
+first=${SIZES%%,*}
+log="$WORK/$first/events.jsonl"
+errfile=$(mktemp)
+KHORA_LOG="$log" "$KHORA" query --type Session > /dev/null 2> "$errfile"
+code=$?
+{
+    echo
+    echo "## Findings: the CLI"
+    echo
+    echo "- \`khora query --type Session\` on the log of size $first: exit $code, stderr:"
+    echo
+    sed 's/^/      /' "$errfile"
+} >> "$RESULTS"
+rm -f "$errfile"
+
+echo
+cat "$RESULTS"
