@@ -30,7 +30,7 @@ class BenchTest {
         List<List<String>> queries = lines.stream().filter(l -> l.startsWith("| 200 | ") && !l.contains("finished"))
                 .map(l -> List.of(l.substring(1, l.length() - 1).split("\\|")))
                 .map(c -> c.stream().map(String::trim).toList()).toList();
-        assertEquals(6, queries.size());
+        assertEquals(13, queries.size());
         for (List<String> q : queries) {
             for (int i = 2; i < 7; i++) {
                 Double.parseDouble(q.get(i));
@@ -81,5 +81,45 @@ class BenchTest {
         assertTrue(lines.stream().anyMatch(l -> l.startsWith("| " + label + " | every meal | ")), "Queries row");
         assertTrue(lines.stream().anyMatch(l -> l.startsWith("| " + label + " | stopped at limit")), "Sizes row");
         assertTrue(lines.stream().anyMatch(l -> l.contains("size " + label)), "findings");
+    }
+
+    private static final List<String> MOUNTAIN_ROWS = List.of("all routes", "all MTB routes (downhill included)",
+            "all full-suspension bikes (downhill included)", "all vehicles", "one day of outings", "all backpacks",
+            "outings (after_night expanded)");
+
+    private List<List<String>> mountainQueryRows(int size) throws Exception {
+        Path results = tmp.resolve("r.md");
+        assertEquals(0, Bench.run(List.of(size), Duration.ofMinutes(1), tmp, results,
+                new PrintStream(new ByteArrayOutputStream())));
+        return Files.readAllLines(results).stream().filter(l -> l.startsWith("| " + size + " | ") && !l.contains("finished"))
+                .map(l -> List.of(l.substring(1, l.length() - 1).split("\\|")))
+                .map(c -> c.stream().map(String::trim).toList()).toList();
+    }
+
+    @Test
+    void mountainQueriesAreReported() throws Exception {
+        List<List<String>> rows = mountainQueryRows(240);
+        for (String name : MOUNTAIN_ROWS) {
+            assertTrue(rows.stream().anyMatch(q -> q.get(1).equals(name)), name + " in " + rows);
+        }
+        assertTrue(rows.stream().noneMatch(q -> q.get(1).equals("routes imported from Komoot")));
+    }
+
+    @Test
+    void allRoutesCountsTheCatalogAndOwnRoutes() throws Exception {
+        List<List<String>> rows = mountainQueryRows(240);
+        long own = Files.readAllLines(tmp.resolve("240/written.jsonl")).stream()
+                .filter(l -> l.contains("\"attribute\":\"from_track\"")).count();
+        assertTrue(own > 0, "own routes in the log");
+        List<String> all = rows.stream().filter(q -> q.get(1).equals("all routes")).findFirst().orElseThrow();
+        assertEquals(40 + own, Long.parseLong(all.get(4)));
+    }
+
+    @Test
+    void mtbIncludesDownhill() throws Exception {
+        List<List<String>> rows = mountainQueryRows(240);
+        List<String> mtb = rows.stream().filter(q -> q.get(1).equals("all MTB routes (downhill included)")).findFirst()
+                .orElseThrow();
+        assertTrue(Long.parseLong(mtb.get(4)) >= 20, mtb.toString());
     }
 }

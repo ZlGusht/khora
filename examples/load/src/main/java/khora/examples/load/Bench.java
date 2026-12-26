@@ -30,7 +30,7 @@ import khora.sdk.Khora;
 
 /**
  * The load bench: per size, writes records into a fresh log with {@link Generator}, then measures the
- * log, a replay of it into a fresh graph, six queries and the heap, and writes a Markdown table.
+ * log, a replay of it into a fresh graph, thirteen queries and the heap, and writes a Markdown table.
  * Each size leaves {@code <work>/<size>/written.jsonl}, a copy of the log taken right after the write and before
  * any query, so {@code run.sh} can time the CLI on the log as written, and {@code label.txt} with the size label.
  */
@@ -46,10 +46,10 @@ public final class Bench {
     /** What one size measured; {@code failure} is empty when the size finished. */
     private record Sized(int size, Optional<String> failure, int written, boolean stoppedAtLimit, Duration writeTook,
             long bytes, long events, long statements, Duration start, long heapBytes, List<QueryRow> queries,
-            String sessionNote, String workoutNote, int batch, Optional<Single> single) {
+            String sessionNote, String workoutNote, String outingNote, int batch, Optional<Single> single) {
         Sized withSingle(Single s) {
             return new Sized(size, failure, written, stoppedAtLimit, writeTook, bytes, events, statements, start,
-                    heapBytes, queries, sessionNote, workoutNote, batch, Optional.of(s));
+                    heapBytes, queries, sessionNote, workoutNote, outingNote, batch, Optional.of(s));
         }
     }
 
@@ -80,11 +80,17 @@ public final class Bench {
      */
     public static int run(List<Integer> sizes, Duration limit, Path workDir, Path results, PrintStream out,
             int batch, int singleSize) {
+        return run(sizes, limit, workDir, results, out, batch, singleSize, Generator.DEFAULT_TRACK_POINTS);
+    }
+
+    /** As above with {@code trackPoints} TrackPoints in every tracked outing. */
+    public static int run(List<Integer> sizes, Duration limit, Path workDir, Path results, PrintStream out,
+            int batch, int singleSize, int trackPoints) {
         Path root = repoRoot();
         List<Sized> done = new ArrayList<>();
         for (int size : sizes) {
             out.println("size " + size + " ...");
-            Sized s = one(root, size, limit, batch, singleSize,
+            Sized s = one(root, size, limit, batch, singleSize, trackPoints,
                     workDir.resolve(Integer.toString(size)).resolve("events.jsonl"), out);
             done.add(s);
             out.println("size " + size + ": " + s.failure().orElse(s.written() + " records"));
@@ -95,13 +101,14 @@ public final class Bench {
         return done.stream().anyMatch(s -> s.failure().isEmpty()) ? 0 : 1;
     }
 
-    private static Sized one(Path root, int size, Duration limit, int batch, int singleSize, Path log, PrintStream out) {
+    private static Sized one(Path root, int size, Duration limit, int batch, int singleSize,
+            int trackPoints, Path log, PrintStream out) {
         String stage = "while writing";
         int written = -1;
         try {
             Files.createDirectories(log.getParent());
             Files.deleteIfExists(log);
-            Generator.Written w = write(root, log, size, limit, batch);
+            Generator.Written w = write(root, log, size, limit, batch, trackPoints);
             written = w.records();
             // the log exactly as written, before any query appends to it: run.sh times the CLI on this copy
             Files.copy(log, log.resolveSibling("written.jsonl"), StandardCopyOption.REPLACE_EXISTING);
@@ -111,7 +118,7 @@ public final class Bench {
             long events = lines(log);
             Sized sized = measure(size, log, w, bytes, events, batch);
             if (size == singleSize) {
-                sized = sized.withSingle(single(root, size, limit, log, out));
+                sized = sized.withSingle(single(root, size, limit, trackPoints, log, out));
             }
             Files.writeString(log.resolveSibling("label.txt"), label(sized) + "\n");
             return sized;
@@ -124,12 +131,12 @@ public final class Bench {
     }
 
     /** The batch-1 write of the same size on its own log; a failure is reported, not thrown. */
-    private static Single single(Path root, int size, Duration limit, Path log, PrintStream out) {
+    private static Single single(Path root, int size, Duration limit, int trackPoints, Path log, PrintStream out) {
         try {
             Path singleLog = log.getParent().resolveSibling(size + "-single").resolve("events.jsonl");
             Files.createDirectories(singleLog.getParent());
             Files.deleteIfExists(singleLog);
-            Generator.Written s1 = write(root, singleLog, size, limit, 1);
+            Generator.Written s1 = write(root, singleLog, size, limit, 1, trackPoints);
             out.println("  batch 1: written " + s1.records() + " in " + s1.took().toMillis() + " ms");
             return new Single(s1.records(), s1.stoppedAtLimit(), s1.took(), Optional.empty());
         } catch (OutOfMemoryError | IOException | RuntimeException e) {
@@ -145,12 +152,13 @@ public final class Bench {
 
     private static Sized failed(int size, String why) {
         return new Sized(size, Optional.of(why), 0, false, Duration.ZERO, 0, 0, 0, Duration.ZERO, 0, List.of(), "",
-                "", 0, Optional.empty());
+                "", "", 0, Optional.empty());
     }
 
     /** Written in its own frame so the generator and its graph are unreachable afterwards. */
-    private static Generator.Written write(Path root, Path log, int size, Duration limit, int batch) {
-        Generator gen = Generator.open(root, log, Clock.systemUTC());
+    private static Generator.Written write(Path root, Path log, int size, Duration limit, int batch,
+            int trackPoints) {
+        Generator gen = Generator.open(root, log, Clock.systemUTC(), trackPoints);
         return gen.write(size, limit, batch);
     }
 
@@ -178,6 +186,7 @@ public final class Bench {
         String fs = graph.scopeNamed("Fitness").orElseThrow();
         String ss = graph.scopeNamed("Sleep").orElseThrow();
         String ws = graph.scopeNamed("Workshop").orElseThrow();
+        String ms = graph.scopeNamed("Mountains").orElseThrow();
         String meal = Domains.classIn(graph, "Meal", ns);
         Optional<Instant> from = Optional.of(DAY_START);
         Optional<Instant> to = Optional.of(DAY_START.plus(Duration.ofDays(1)));
@@ -206,6 +215,33 @@ public final class Bench {
         }
         String workoutNote = workoutResult.things().size() + " workouts, " + withMeal
                 + " with after_meal, " + expandedMeals + " of those expanded to a Meal of Nutrition";
+        rows.add(timed(khora, graph, log, "all routes", plain(Domains.classIn(graph, "Route", ms), ms)));
+        rows.add(timed(khora, graph, log, "all MTB routes (downhill included)",
+                plain(Domains.classIn(graph, "MtbRoute", ms), ms)));
+        rows.add(timed(khora, graph, log, "all full-suspension bikes (downhill included)",
+                plain(Domains.classIn(graph, "FullSuspensionBike", ms), ms)));
+        rows.add(timed(khora, graph, log, "all vehicles", plain(Domains.classIn(graph, "Vehicle", ms), ms)));
+        rows.add(timed(khora, graph, log, "one day of outings", new Query.ByType(Domains.classIn(graph, "Outing", ms),
+                Optional.of(ms), Optional.of("started_at"), from, to)));
+        // no number filter in Query: "backpacks over 30 L" is not asked, all backpacks are
+        rows.add(timed(khora, graph, log, "all backpacks", plain(Domains.classIn(graph, "Backpack", ms), ms)));
+        Query outings = plain(Domains.classIn(graph, "Outing", ms), ms);
+        rows.add(timed(khora, graph, log, "outings (after_night expanded)", outings));
+        Result outingResult = khora.query(outings, 0);
+        int afterNight = 0;
+        int expandedNights = 0;
+        for (Result.Thing t : outingResult.things()) {
+            if (!t.attributes().getOrDefault("after_night", List.of()).isEmpty()) {
+                afterNight++;
+                for (Result.Thing e : t.expanded().values()) {
+                    if (e.attributes().containsKey("went_to_bed_at")) {
+                        expandedNights++;
+                    }
+                }
+            }
+        }
+        String outingNote = outingResult.things().size() + " outings, " + afterNight
+                + " with after_night, " + expandedNights + " of those expanded to a Night of Sleep";
         String sessionNote;
         try {
             sessionNote = "resolved to " + graph.classNamed("Session").orElse("(none)");
@@ -213,7 +249,7 @@ public final class Bench {
             sessionNote = "refused: " + e.getMessage();
         }
         return new Sized(size, Optional.empty(), w.records(), w.stoppedAtLimit(), w.took(), bytes, events,
-                w.statements(), start, heap, rows, sessionNote, workoutNote, batch, Optional.empty());
+                w.statements(), start, heap, rows, sessionNote, workoutNote, outingNote, batch, Optional.empty());
     }
 
     private static Query plain(String classId, String scope) {
@@ -339,7 +375,7 @@ public final class Bench {
             }
         }
         md.append("\n## How the times were measured\n\n");
-        md.append("- write: wall time of the asserts (groups of `--batch` records, one `assertAll` per domain per group) through four checked `Khora.forSystem` handles into a ")
+        md.append("- write: wall time of the asserts (groups of `--batch` records, one `assertAll` per domain per group) through five checked `Khora.forSystem` handles into a ")
                 .append("`FileEventLog`, after the ontologies and the 10 exercises and 5 materials were loaded; ")
                 .append("the limit is ").append(limit.toSeconds() % 60 == 0 ? limit.toMinutes() + " minute(s)" : limit.toSeconds() + " seconds")
                 .append(" per size, checked before each group.\n");
@@ -387,6 +423,8 @@ public final class Bench {
                         .append(": `graph.classNamed(\"Session\")` ").append(s.sessionNote()).append("\n");
                 md.append(n++).append(". Workout query, size ").append(label(s)).append(": ")
                         .append(s.workoutNote()).append(".\n");
+                md.append(n++).append(". Outing query, size ").append(label(s)).append(": ")
+                        .append(s.outingNote()).append(".\n");
             }
         }
         try {
@@ -409,12 +447,13 @@ public final class Bench {
         return p;
     }
 
-    /** {@code --sizes 10000,100000 --limit-minutes 15 --batch 1000 --single-size 10000 --work DIR --out FILE}. */
+    /** {@code --sizes 10000,100000 --limit-minutes 15 --batch 1000 --track-points 20 --single-size 10000 --work DIR --out FILE}. */
     public static void main(String[] args) {
         List<Integer> sizes = List.of(10_000, 100_000, 1_000_000);
         double minutes = 15;
         int batch = DEFAULT_BATCH;
         int singleSize = DEFAULT_SINGLE_SIZE;
+        int trackPoints = Generator.DEFAULT_TRACK_POINTS;
         Path root = repoRoot();
         Path work = root.resolve("examples/load/build/work");
         Path out = root.resolve("examples/load/build/results.md");
@@ -424,6 +463,7 @@ public final class Bench {
                 case "--sizes" -> sizes = Arrays.stream(v.split(",")).map(String::trim).map(Integer::parseInt).toList();
                 case "--single-size" -> singleSize = Integer.parseInt(v);
                 case "--batch" -> batch = Integer.parseInt(v);
+                case "--track-points" -> trackPoints = Integer.parseInt(v);
                 case "--limit-minutes" -> minutes = Double.parseDouble(v);
                 case "--work" -> work = Path.of(v).toAbsolutePath();
                 case "--out" -> out = Path.of(v).toAbsolutePath();
@@ -433,6 +473,6 @@ public final class Bench {
                 }
             }
         }
-        System.exit(run(sizes, Duration.ofMillis((long) (minutes * 60_000)), work, out, System.out, batch, singleSize));
+        System.exit(run(sizes, Duration.ofMillis((long) (minutes * 60_000)), work, out, System.out, batch, singleSize, trackPoints));
     }
 }

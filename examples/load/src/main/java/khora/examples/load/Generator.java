@@ -269,8 +269,9 @@ public final class Generator {
         for (int i = 0; i < 4 * 10; i++) {
             int kind = i / 10;
             int j = i % 10;
-            int mountain = i % MOUNTAINS.length;
-            int source = i % OWN;
+            // mountain, source and access vary independently of each other (not all from i % 5)
+            int mountain = (i + i / 5) % MOUNTAINS.length;
+            int source = (i * 3 + i / 5) % OWN;
             String access = j % 5 == 4 ? "4x4 only" : j % 5 >= 2 ? "gravel" : "paved";
             int distance = switch (kind) {
                 case 0 -> 5 + random.nextInt(20);

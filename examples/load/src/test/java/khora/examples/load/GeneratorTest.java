@@ -604,4 +604,27 @@ class GeneratorTest {
             assertEquals(lines(a), lines(b), "batch " + batch);
         }
     }
+
+    @Test
+    void catalogRoutesVaryMountainSourceAndAccessIndependently() {
+        Path log = dir.resolve("v.jsonl");
+        Generator.open(ROOT, log, CLOCK).write(12, Duration.ofMinutes(1), 1000);
+        var combos = new java.util.HashSet<List<String>>();
+        var sourcesOf4x4 = new java.util.HashSet<String>();
+        var mountainsOfPaved = new java.util.HashSet<String>();
+        for (var route : facts(log).values()) {
+            if (route.containsKey("in_mountain") && !route.containsKey("from_track")) {
+                combos.add(List.of(ref(route, "in_mountain"), ref(route, "source"), text(route, "access")));
+                if (text(route, "access").equals("4x4 only")) {
+                    sourcesOf4x4.add(ref(route, "source"));
+                }
+                if (text(route, "access").equals("paved")) {
+                    mountainsOfPaved.add(ref(route, "in_mountain"));
+                }
+            }
+        }
+        assertTrue(combos.size() > 20, "combinations " + combos.size());
+        assertTrue(sourcesOf4x4.size() > 1, "4x4 routes come from several sources");
+        assertTrue(mountainsOfPaved.size() > 1, "paved routes lie in several mountains");
+    }
 }
