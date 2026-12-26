@@ -118,7 +118,7 @@ public final class EventJson {
                 a.tuples().forEach(t -> tuples.add(tuple(t)));
             }
             case Read r -> node.set("read", query(r.query()));
-            case Answer a -> node.set("answer", result(a.result()));
+            case Answer a -> node.set("answer", answer(a));
         }
         return node;
     }
@@ -169,6 +169,16 @@ public final class EventJson {
         return node;
     }
 
+    private static ObjectNode answer(Answer a) {
+        ObjectNode node = MAPPER.createObjectNode();
+        node.put("position", a.position());
+        ArrayNode things = node.putArray("things");
+        a.things().forEach(things::add);
+        ArrayNode statements = node.putArray("statements");
+        a.statements().forEach(statements::add);
+        return node;
+    }
+
     private static ObjectNode result(Result result) {
         ObjectNode node = MAPPER.createObjectNode();
         ArrayNode things = node.putArray("things");
@@ -216,7 +226,9 @@ public final class EventJson {
             return new Read(query(required(node, "read")));
         }
         if (node.has("answer")) {
-            return new Answer(new Result(list(required(required(node, "answer"), "things"), EventJson::thing)));
+            JsonNode answer = required(node, "answer");
+            return new Answer(position(answer), list(required(answer, "things"), EventJson::id),
+                    list(required(answer, "statements"), EventJson::id));
         }
         throw new IllegalArgumentException("action must be assert, read or answer: " + node);
     }
@@ -268,13 +280,19 @@ public final class EventJson {
         throw new IllegalArgumentException("query must be byType or relatedTo: " + node);
     }
 
-    private static Thing thing(JsonNode node) {
-        Map<String, List<Value>> attributes = new LinkedHashMap<>();
-        required(node, "attributes").properties()
-                .forEach(e -> attributes.put(e.getKey(), list(e.getValue(), EventJson::value)));
-        Map<String, Thing> expanded = new LinkedHashMap<>();
-        required(node, "expanded").properties().forEach(e -> expanded.put(e.getKey(), thing(e.getValue())));
-        return new Thing(text(node, "id"), attributes, expanded);
+    private static String id(JsonNode node) {
+        if (!node.isTextual()) {
+            throw new IllegalArgumentException("an id must be a string: " + node);
+        }
+        return node.asText();
+    }
+
+    private static long position(JsonNode answer) {
+        JsonNode p = required(answer, "position");
+        if (!p.isIntegralNumber() || !p.canConvertToLong() || p.longValue() < 0) {
+            throw new IllegalArgumentException("\"position\" must be a whole number, 0 or more, in " + answer);
+        }
+        return p.longValue();
     }
 
     // ---- helpers ----

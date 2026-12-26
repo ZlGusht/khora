@@ -43,12 +43,7 @@ class EventJsonTest {
                 new Tuple(new Temp("_:meal"), Optional.of("same_as"), Optional.of(new Ref(new Id(meal))))));
         Read read = new Read(new ByType(
                 first + "/9", Optional.of(first + "/8"), Optional.of("eaten_at"), Optional.of(FROM), Optional.of(TO)));
-        Thing productThing = new Thing(product, Map.of("name", List.of(new Text("Oats"))), Map.of());
-        Answer answer = new Answer(new Result(List.of(new Thing(
-                meal,
-                Map.of("eaten_at", List.of(new InstantValue(FROM)),
-                        "contains", List.of(new Ref(new Id(product)))),
-                Map.of(product, productThing)))));
+        Answer answer = new Answer(3, List.of(meal), List.of(first + "/1", first + "/2", first + "/4"));
 
         Actor user = new Actor("user:ic", Optional.empty());
         Actor agent = new Actor("agent:nutrition", Optional.of("user:ic"));
@@ -120,12 +115,17 @@ class EventJsonTest {
     }
 
     @Test
-    void emptyResultAndThingWithoutAttributesRoundTrip() {
-        Event empty = eventOf(new Answer(new Result(List.of())));
-        Event bare = eventOf(new Answer(new Result(List.of(new Thing("a/0", Map.of(), Map.of())))));
+    void emptyAnswerRoundTrips() {
+        Event empty = eventOf(new Answer(0, List.of(), List.of()));
 
         assertEquals(empty, EventJson.read(EventJson.write(empty)));
-        assertEquals(bare, EventJson.read(EventJson.write(bare)));
+    }
+
+    @Test
+    void answerIsWrittenAsPositionAndIds() {
+        String json = EventJson.write(eventOf(new Answer(7, List.of("a/0"), List.of("a/1", "a/2"))));
+
+        assertTrue(json.contains("\"answer\":{\"position\":7,\"things\":[\"a/0\"],\"statements\":[\"a/1\",\"a/2\"]}"), json);
     }
 
     private static String validJson() {

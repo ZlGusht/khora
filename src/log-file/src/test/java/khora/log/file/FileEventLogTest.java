@@ -63,7 +63,7 @@ class FileEventLogTest {
     }
 
     @Test
-    void everyLineCarriesVersion1() throws IOException {
+    void everyLineCarriesVersion2() throws IOException {
         Path file = dir.resolve("events.jsonl");
         FileEventLog log = new FileEventLog(file);
         Event a = event();
@@ -76,7 +76,7 @@ class FileEventLogTest {
         ObjectMapper mapper = new ObjectMapper();
         for (String line : lines) {
             JsonNode node = mapper.readTree(line);
-            assertEquals(1, node.get("v").intValue());
+            assertEquals(2, node.get("v").intValue());
             assertTrue(node.get("event").isObject(), "event is embedded as an object");
         }
         assertEquals(mapper.readTree(EventJson.write(a)), mapper.readTree(lines.getFirst()).get("event"));
@@ -89,13 +89,15 @@ class FileEventLogTest {
         log.append(event());
         Files.writeString(
                 file,
-                "{\"v\":2,\"event\":" + EventJson.write(event()) + "}\n",
+                "{\"v\":1,\"event\":" + EventJson.write(event()) + "}\n",
                 StandardCharsets.UTF_8,
                 java.nio.file.StandardOpenOption.APPEND);
 
         LogFormatException e = assertThrows(LogFormatException.class, () -> log.readFrom(1));
 
         assertTrue(e.getMessage().contains("line 2"), e.getMessage());
+        assertTrue(e.getMessage().contains(
+                "unknown version 1: this log was written in another format; delete it (Disposable log)"), e.getMessage());
     }
 
     @Test
@@ -104,7 +106,7 @@ class FileEventLogTest {
         FileEventLog log = new FileEventLog(file);
         log.append(event());
         log.append(event());
-        String full = "{\"v\":1,\"event\":" + EventJson.write(event()) + "}";
+        String full = "{\"v\":2,\"event\":" + EventJson.write(event()) + "}";
         Files.writeString(
                 file,
                 full.substring(0, full.length() / 2),
@@ -121,7 +123,7 @@ class FileEventLogTest {
         Path file = dir.resolve("events.jsonl");
         FileEventLog log = new FileEventLog(file);
         log.append(event());
-        String full = "{\"v\":1,\"event\":" + EventJson.write(event()) + "}";
+        String full = "{\"v\":2,\"event\":" + EventJson.write(event()) + "}";
         Files.writeString(file, full.substring(0, full.length() / 2), StandardCharsets.UTF_8,
                 java.nio.file.StandardOpenOption.APPEND);
         byte[] before = Files.readAllBytes(file);

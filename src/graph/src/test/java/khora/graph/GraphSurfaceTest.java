@@ -20,6 +20,9 @@ import khora.event.Actor;
 import khora.event.Emitted;
 import khora.event.Event;
 import khora.event.EventId;
+import khora.event.EventJson;
+import khora.event.Result;
+import khora.event.Value;
 import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
 import khora.event.Query.ByType;
@@ -85,7 +88,7 @@ class GraphSurfaceTest {
         assertEquals(Optional.of(read.id()), answer.trigger());
         assertEquals(GRAPH, answer.body().by());
         assertEquals(Optional.of(T), answer.recorded());
-        assertEquals(1, assertInstanceOf(Answer.class, answer.body().action()).result().things().size());
+        assertEquals(1, assertInstanceOf(Answer.class, answer.body().action()).things().size());
         assertEquals(5, seen.size());
 
         long before = log.lastPosition();
@@ -93,6 +96,51 @@ class GraphSurfaceTest {
 
         assertEquals(before, log.lastPosition());
         assertEquals(1, answers(log).size());
+    }
+
+    /** Emits a read of every meal and returns its logged Answer. */
+    private static Event readMeals(Engine engine, ListLog log) {
+        engine.emit((e, d) -> {}, new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
+                new Emitted(GraphTest.ME, new Read(GraphTest.all(GraphTest.MEAL)))));
+        return answers(log).getLast();
+    }
+
+    @Test
+    void answerHoldsPositionAndIdsNotValues() {
+        ListLog log = new ListLog();
+        Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        engine.register(new GraphSurface(new Graph(), engine, GRAPH), 1);
+        prelude(engine);
+        Event meal = GraphTest.oatmeal();
+        engine.emit((e, d) -> {}, meal);
+
+        Event answer = readMeals(engine, log);
+
+        // The meal's statements, then those of its ref targets: the class Meal (its type), then the oats.
+        String m = meal.id().toString();
+        String o = GraphTest.ONTOLOGY_ID.toString();
+        assertEquals(new Answer(4, List.of(m + "/0"),
+                        List.of(m + "/1", m + "/2", m + "/3", m + "/4", o + "/2", o + "/3", m + "/6", m + "/7")),
+                answer.body().action());
+        assertTrue(!EventJson.write(answer).contains("\"attributes\""), EventJson.write(answer));
+    }
+
+    @Test
+    void retractedAfterAnswerStillShowsInThatAnswer() {
+        ListLog log = new ListLog();
+        Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        Graph graph = new Graph();
+        engine.register(new GraphSurface(graph, engine, GRAPH), 1);
+        prelude(engine);
+        Event meal = GraphTest.oatmeal();
+        engine.emit((e, d) -> {}, meal);
+        Answer seen = (Answer) readMeals(engine, log).body().action();
+
+        engine.emit((e, d) -> {}, GraphTest.assertOf(List.of(GraphTest.retract(meal.id() + "/4"))));
+
+        List<Value> grams = List.of(new Value.Number(new java.math.BigDecimal(100)));
+        assertEquals(grams, Result.of(seen, graph).things().getFirst().attributes().get("grams"));
+        assertEquals(null, graph.query(GraphTest.all(GraphTest.MEAL)).things().getFirst().attributes().get("grams"));
     }
 
     /** An assert the graph refuses: a ref to a thing no assert created. */

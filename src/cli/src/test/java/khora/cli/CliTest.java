@@ -268,7 +268,7 @@ class CliTest {
                 new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
                         new Temp("_:m"), Optional.of("contains"), Optional.of(new Ref(new Id("bogus/0"))))))));
         loadOntology();
-        Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(bad) + "}\n",
+        Files.writeString(log(), "{\"v\":2,\"event\":" + EventJson.write(bad) + "}\n",
                 java.nio.file.StandardOpenOption.APPEND);
 
         assertEquals(0, run(env(true), "assert", NOTE), err());
@@ -590,11 +590,24 @@ class CliTest {
     }
 
     @Test
-    void oldLogIsRefusedWithDisposableLogMessage() throws IOException {
+    void logInThePreviousFormatIsRefusedWithDisposableLogMessage() throws IOException {
         Event old = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
                 new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
                         new Temp("_:n"), Optional.empty(), Optional.empty())))));
         Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(old) + "}\n");
+
+        assertEquals(1, run(env(true), "query", "--type", "Note"));
+        assertTrue(err().contains("unknown version 1: this log was written in another format; delete it (Disposable log)"),
+                err());
+        assertFalse(err().contains("\tat "), err());
+    }
+
+    @Test
+    void oldLogIsRefusedWithDisposableLogMessage() throws IOException {
+        Event old = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
+                new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
+                        new Temp("_:n"), Optional.empty(), Optional.empty())))));
+        Files.writeString(log(), "{\"v\":2,\"event\":" + EventJson.write(old) + "}\n");
         long size = Files.size(log());
 
         assertEquals(2, run(env(true), "assert", NOTE));

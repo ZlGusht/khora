@@ -18,6 +18,7 @@ import khora.event.Event;
 import khora.event.EventId;
 import khora.event.Query;
 import khora.event.Result;
+import khora.event.Statements;
 import khora.event.Identity;
 import khora.event.Identity.Id;
 import khora.event.Tuple;
@@ -28,7 +29,8 @@ import khora.ontology.OntologyView;
 
 /**
  * What callers use to assert and query through the engine, as one actor. Every assert and every
- * query is a logged event; a query's result is the logged Answer to its logged Read.
+ * query is a logged event; a query's result is rebuilt from the logged Answer to its logged Read,
+ * whose statement ids are read back through {@link Statements} (usually the graph).
  *
  * <p>Khora does not register itself: the caller registers it, usually from
  * {@code engine.lastPosition() + 1}, after the surface that answers reads. It ignores every event
@@ -42,8 +44,11 @@ public final class Khora implements Surface {
     /** The id of the Read a running query waits on; null when none is running. */
     private EventId waitingOn;
 
-    /** The Answer's result to {@link #waitingOn}, once it arrived. */
-    private Result answer;
+    /** The Answer to {@link #waitingOn}, once it arrived. */
+    private Answer answer;
+
+    /** Reads the statements an Answer lists. */
+    private final Statements statements;
 
     /** The position the answering surface has reached; {@link #query} checks {@code atLeastPosition} against it. */
     private final LongSupplier appliedPosition;
@@ -55,31 +60,33 @@ public final class Khora implements Surface {
     private final Optional<String> defaultScopeId;
 
     /** Checks {@code atLeastPosition} against the engine's last position. */
-    public Khora(Engine engine, Actor actor, Clock clock) {
-        this(engine, actor, clock, engine::lastPosition);
+    public Khora(Engine engine, Actor actor, Clock clock, Statements statements) {
+        this(engine, actor, clock, statements, engine::lastPosition);
     }
 
     /**
      * Checks {@code atLeastPosition} against {@code appliedPosition}: the position up to which the
      * surface that answers reads has applied the log (for the graph, {@code GraphSurface::appliedPosition}).
      */
-    public Khora(Engine engine, Actor actor, Clock clock, LongSupplier appliedPosition) {
+    public Khora(Engine engine, Actor actor, Clock clock, Statements statements, LongSupplier appliedPosition) {
         this.engine = engine;
         this.actor = actor;
+        this.statements = statements;
         this.appliedPosition = appliedPosition;
         this.checker = null;
         this.defaultScopeId = Optional.empty();
     }
 
     /**
-     * As the four-argument form, but every assert is first checked against the ontology {@code view}
+     * As the five-argument form, but every assert is first checked against the ontology {@code view}
      * shows, after adding {@code member_of defaultScopeId} to each created thing that has no
      * {@code member_of}. A refused assert emits nothing.
      */
-    public Khora(Engine engine, Actor actor, Clock clock, LongSupplier appliedPosition,
+    public Khora(Engine engine, Actor actor, Clock clock, Statements statements, LongSupplier appliedPosition,
             OntologyView view, Optional<String> defaultScopeId) {
         this.engine = engine;
         this.actor = actor;
+        this.statements = statements;
         this.appliedPosition = appliedPosition;
         this.checker = new Checker(view);
         this.defaultScopeId = defaultScopeId;
@@ -92,9 +99,9 @@ public final class Khora implements Surface {
      * now. The core ontology's Principal is the intended shape; making {@code by} a Principal ref,
      * checked here, is the next step (option B).
      */
-    public static Khora forSystem(Engine engine, String systemName, Clock clock, LongSupplier appliedPosition,
-            OntologyView view, String scopeId) {
-        return new Khora(engine, new Actor("system:" + systemName, Optional.empty()), clock, appliedPosition,
+    public static Khora forSystem(Engine engine, String systemName, Clock clock, Statements statements,
+            LongSupplier appliedPosition, OntologyView view, String scopeId) {
+        return new Khora(engine, new Actor("system:" + systemName, Optional.empty()), clock, statements, appliedPosition,
                 view, Optional.of(scopeId));
     }
 
@@ -141,12 +148,13 @@ public final class Khora implements Surface {
     }
 
     /**
-     * Emits a Read of {@code q} and returns the result of its Answer.
+     * Emits a Read of {@code q} and returns the result of its Answer, read back from the Answer's ids.
      *
      * @param atLeastPosition the answering surface must have applied the log up to this position
      *     first (for reading one's own writes)
      * @throws IllegalStateException when the applied position is behind {@code atLeastPosition}, or
-     *     when no Answer to the Read arrived while it was emitted
+     *     when no Answer to the Read arrived while it was emitted, or when it lists a statement
+     *     {@link Statements} does not know
      */
     public Result query(Query q, long atLeastPosition) {
         long applied = appliedPosition.getAsLong();
@@ -162,7 +170,7 @@ public final class Khora implements Surface {
             if (answer == null) {
                 throw new IllegalStateException("no answer to read " + read);
             }
-            return answer;
+            return Result.of(answer, statements);
         } finally {
             waitingOn = null;
             answer = null;
@@ -175,7 +183,7 @@ public final class Khora implements Surface {
         if (waitingOn != null
                 && event.body().action() instanceof Answer a
                 && event.trigger().equals(Optional.of(waitingOn))) {
-            answer = a.result();
+            answer = a;
         }
     }
 }

@@ -61,7 +61,7 @@ public final class GraphSurface implements Surface {
                             Optional.of(event.id()),
                             Optional.empty(),
                             Optional.empty(),
-                            new Emitted(self, new Answer(g.query(r.query())))));
+                            new Emitted(self, g.answer(r.query(), appliedPosition))));
                     // The engine does not deliver the answer back here; count it as seen when nothing lies between.
                     if (answer.position() == appliedPosition + 1) {
                         appliedPosition = answer.position();

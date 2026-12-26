@@ -21,7 +21,7 @@ import khora.event.Event;
 import khora.event.EventJson;
 
 /**
- * An event log kept in one file: one JSON line per event, {@code {"v":1,"event":{…}}}, where the
+ * An event log kept in one file: one JSON line per event, {@code {"v":2,"event":{…}}}, where the
  * event is the object {@link EventJson} writes. A position is the line number, from 1; it is not
  * stored in the line.
  *
@@ -32,7 +32,7 @@ import khora.event.EventJson;
 public final class FileEventLog implements EventLog {
 
     /** The version every line carries. */
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     /** Same number handling as {@link EventJson}, so numbers keep their exact digits. */
     private static final ObjectMapper MAPPER = EventJson.mapperBuilder()
@@ -153,7 +153,8 @@ public final class FileEventLog implements EventLog {
                 throw new IllegalArgumentException("missing version \"v\"");
             }
             if (!v.canConvertToInt() || v.intValue() != VERSION) {
-                throw new IllegalArgumentException("unknown version " + v.asText());
+                throw new IllegalArgumentException("unknown version " + v.asText()
+                        + ": this log was written in another format; delete it (Disposable log)");
             }
             JsonNode event = node.get("event");
             if (event == null || !event.isObject()) {

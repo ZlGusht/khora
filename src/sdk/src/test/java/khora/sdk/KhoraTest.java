@@ -14,6 +14,7 @@ import java.util.UUID;
 import khora.engine.Engine;
 import khora.engine.LoggedEvent;
 import khora.event.Action.Answer;
+import khora.event.Result;
 import khora.event.Action.Assert;
 import khora.event.Action.Read;
 import khora.event.Actor;
@@ -53,13 +54,15 @@ class KhoraTest {
     private FileEventLog log;
     private Engine engine;
     private Khora khora;
+    private Graph g;
 
     private void start() {
         log = new FileEventLog(dir.resolve("events.jsonl"));
         Clock clock = Clock.fixed(T, ZoneOffset.UTC);
         engine = new Engine(log, clock);
-        engine.register(new GraphSurface(new Graph(), engine, GRAPH), 1);
-        khora = new Khora(engine, ME, clock);
+        g = new Graph();
+        engine.register(new GraphSurface(g, engine, GRAPH), 1);
+        khora = new Khora(engine, ME, clock, g);
         engine.register(khora, engine.lastPosition() + 1);
         engine.emit(null, NOTE_CLASS);
     }
@@ -95,7 +98,7 @@ class KhoraTest {
     void queryGoesThroughTheLog() {
         start();
         Receipt r = khora.assertTuples(note(), Optional.empty());
-        khora.event.Result result = khora.query(Q, r.position());
+        Result result = khora.query(Q, r.position());
         assertEquals(1, result.things().size());
 
         List<LoggedEvent> events = log.readFrom(2);
@@ -104,7 +107,7 @@ class KhoraTest {
         assertInstanceOf(Read.class, events.get(1).event().body().action());
         Answer answer = assertInstanceOf(Answer.class, events.get(2).event().body().action());
         assertEquals(Optional.of(events.get(1).event().id()), events.get(2).event().trigger());
-        assertEquals(result, answer.result());
+        assertEquals(result, Result.of(answer, g));
     }
 
     @Test
@@ -120,9 +123,10 @@ class KhoraTest {
         log = new FileEventLog(dir.resolve("events.jsonl"));
         Clock clock = Clock.fixed(T, ZoneOffset.UTC);
         engine = new Engine(log, clock);
-        GraphSurface graph = new GraphSurface(new Graph(), engine, GRAPH);
+        Graph g = new Graph();
+        GraphSurface graph = new GraphSurface(g, engine, GRAPH);
         engine.register(graph, 1);
-        khora = new Khora(engine, ME, clock, graph::appliedPosition);
+        khora = new Khora(engine, ME, clock, g, graph::appliedPosition);
         engine.register(khora, engine.lastPosition() + 1);
         engine.emit(null, NOTE_CLASS);
         Receipt r = khora.assertTuples(note(), Optional.empty());
@@ -141,7 +145,7 @@ class KhoraTest {
         log = new FileEventLog(dir.resolve("events.jsonl"));
         Clock clock = Clock.fixed(T, ZoneOffset.UTC);
         engine = new Engine(log, clock);
-        khora = new Khora(engine, ME, clock);
+        khora = new Khora(engine, ME, clock, id -> Optional.empty());
         engine.register(khora, 1);
         assertThrows(IllegalStateException.class, () -> khora.query(Q, 0));
     }
@@ -150,9 +154,9 @@ class KhoraTest {
     void successiveQueriesEachGetTheirOwnAnswer() {
         start();
         Receipt first = khora.assertTuples(note(), Optional.empty());
-        khora.event.Result one = khora.query(Q, first.position());
+        Result one = khora.query(Q, first.position());
         Receipt second = khora.assertTuples(note(), Optional.empty());
-        khora.event.Result two = khora.query(Q, second.position());
+        Result two = khora.query(Q, second.position());
 
         assertEquals(1, one.things().size());
         assertEquals(2, two.things().size());
@@ -160,8 +164,20 @@ class KhoraTest {
         // after the class: assert, read, answer, assert, read, answer
         assertEquals(6, events.size());
         assertEquals(Optional.of(events.get(4).event().id()), events.get(5).event().trigger());
-        assertEquals(two, assertInstanceOf(Answer.class, events.get(5).event().body().action()).result());
-        assertEquals(one, assertInstanceOf(Answer.class, events.get(2).event().body().action()).result());
+        assertEquals(two, Result.of(assertInstanceOf(Answer.class, events.get(5).event().body().action()), g));
+        assertEquals(one, Result.of(assertInstanceOf(Answer.class, events.get(2).event().body().action()), g));
+    }
+
+    @Test
+    void queryResultMatchesGraphQuery() {
+        start();
+        Receipt r = khora.assertTuples(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(NOTE)))
+                .set("_:n", "label", new Text("first")).build(), Optional.empty());
+
+        Result result = khora.query(Q, r.position());
+
+        assertEquals(g.query(Q), result);
+        assertEquals(List.of(new Text("first")), result.things().getFirst().attributes().get("label"));
     }
 
     // ---- the checked handle ----
@@ -178,7 +194,7 @@ class KhoraTest {
         GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
         engine.register(surface, 1);
         engine.emit(null, Core.seed(GRAPH));
-        checked = new Khora(engine, ME, clock, surface::appliedPosition, graph, Optional.of(Core.CORE_SCOPE));
+        checked = new Khora(engine, ME, clock, graph, surface::appliedPosition, graph, Optional.of(Core.CORE_SCOPE));
         engine.register(checked, engine.lastPosition() + 1);
         checked.assertTuples(new Tuples()
                 .create("_:Note").set("_:Note", "type", new Ref(new Id(Core.CLASS)))
@@ -241,7 +257,7 @@ class KhoraTest {
     void forSystemActsAsTheSystem() {
         startChecked();
         Clock clock = Clock.fixed(T, ZoneOffset.UTC);
-        Khora system = Khora.forSystem(engine, "ingest", clock, engine::lastPosition, graph, Core.CORE_SCOPE);
+        Khora system = Khora.forSystem(engine, "ingest", clock, graph, engine::lastPosition, graph, Core.CORE_SCOPE);
         engine.register(system, engine.lastPosition() + 1);
         Receipt r = system.assertTuples(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
                 .build(), Optional.empty());

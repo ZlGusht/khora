@@ -181,7 +181,7 @@ class EngineTest {
                 Optional.of(to),
                 Optional.empty(),
                 Optional.empty(),
-                new Emitted(new Actor("answerer", Optional.empty()), new Action.Answer(new Result(List.of()))));
+                new Emitted(new Actor("answerer", Optional.empty()), new Action.Answer(0, List.of(), List.of())));
     }
 
     private record Got(LoggedEvent event, Delivery delivery) {}

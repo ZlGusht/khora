@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import khora.event.Action.Answer;
 import khora.event.Action.Assert;
 import khora.event.Event;
 import khora.event.Identity;
@@ -21,7 +22,8 @@ import khora.event.Query;
 import khora.event.Query.ByType;
 import khora.event.Query.RelatedTo;
 import khora.event.Result;
-import khora.event.Result.Thing;
+import khora.event.Statement;
+import khora.event.Statements;
 import khora.event.Tuple;
 import khora.event.Value;
 import khora.event.Value.InstantValue;
@@ -42,12 +44,10 @@ import khora.ontology.StatementRef;
  * tuple with empty attribute and value creates the thing named by its {@code Temp} identity, every
  * other tuple is a statement. Temp names, as identities or in refs, resolve within that one assert.
  */
-public final class Graph implements OntologyView {
+public final class Graph implements OntologyView, Statements {
 
     static final String RETRACTED = Checker.RETRACTED;
 
-    /** One statement: thing {@code subject} has {@code value} under {@code attribute}. Refs hold an {@code Id}. */
-    private record Statement(String id, String subject, String attribute, Value value) {}
 
     /** Thing id to the ids of its statements, in the order they were asserted. */
     private final Map<String, List<String>> things = new LinkedHashMap<>();
@@ -143,13 +143,46 @@ public final class Graph implements OntologyView {
         return statements.containsKey(id);
     }
 
-    /** The things the query matches, each with its non-retracted attributes and its refs expanded one level. */
+    /**
+     * The things the query matches, each with its non-retracted attributes and its refs expanded one
+     * level: the result a reader rebuilds from {@link #answer}, built the same way.
+     */
     public Result query(Query q) {
+        return Result.of(answer(q, 0), this);
+    }
+
+    /**
+     * The answer to the query, as ids: the matched things in match order, then each matched thing's
+     * non-retracted statements in assert order, then those of each ref target not listed yet. Each
+     * statement is listed once.
+     *
+     * @param position the log position the graph has applied, which the answer records
+     */
+    public Answer answer(Query q, long position) {
         Set<String> ids = switch (q) {
             case ByType b -> byType(b);
             case RelatedTo r -> relatedTo(r);
         };
-        return new Result(ids.stream().map(id -> thing(id, true)).toList());
+        Set<String> listed = new LinkedHashSet<>();
+        Set<String> targets = new LinkedHashSet<>();
+        for (String id : ids) {
+            for (Statement s : liveStatements(id)) {
+                listed.add(s.id());
+                if (s.value() instanceof Ref(Id(String target))) {
+                    targets.add(target);
+                }
+            }
+        }
+        for (String target : targets) {
+            liveStatements(target).forEach(s -> listed.add(s.id()));
+        }
+        return new Answer(position, List.copyOf(ids), List.copyOf(listed));
+    }
+
+    /** Any stored statement, retracted or not, so an answer given before a retraction reads back as it was. */
+    @Override
+    public Optional<Statement> statement(String id) {
+        return Optional.ofNullable(statements.get(id));
     }
 
     /**
@@ -332,20 +365,6 @@ public final class Graph implements OntologyView {
     /** {@link #live}, or no values for an unknown thing. */
     private List<Value> liveOrNone(String thing, String attribute) {
         return things.containsKey(thing) ? live(thing, attribute) : List.of();
-    }
-
-    private Thing thing(String id, boolean expand) {
-        Map<String, List<Value>> attributes = new LinkedHashMap<>();
-        Map<String, Thing> expanded = new LinkedHashMap<>();
-        for (Statement s : liveStatements(id)) {
-            attributes.computeIfAbsent(s.attribute(), a -> new ArrayList<>()).add(s.value());
-            if (expand && s.value() instanceof Ref(Id(String target))) {
-                expanded.computeIfAbsent(target, t -> thing(t, false));
-            }
-        }
-        Map<String, List<Value>> frozen = new LinkedHashMap<>();
-        attributes.forEach((a, values) -> frozen.put(a, List.copyOf(values)));
-        return new Thing(id, frozen, expanded);
     }
 
     /** The stored thing id an identity names: a temp created in this assert, or an existing thing. */

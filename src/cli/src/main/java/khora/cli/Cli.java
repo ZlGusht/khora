@@ -219,7 +219,7 @@ public final class Cli {
         Graph graph = new Graph();
         GraphSurface surface = new GraphSurface(graph, engine, GRAPH);
         engine.register(surface, 1);
-        Khora khora = new Khora(engine, actor, clock, surface::appliedPosition, graph, Optional.empty());
+        Khora khora = new Khora(engine, actor, clock, graph, surface::appliedPosition, graph, Optional.empty());
         engine.register(khora, engine.lastPosition() + 1);
         return new Run(khora, graph, surface);
     }

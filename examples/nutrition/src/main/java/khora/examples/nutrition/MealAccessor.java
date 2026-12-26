@@ -55,7 +55,7 @@ public final class MealAccessor {
                 () -> new IllegalStateException("no scope Nutrition; load examples/nutrition/ontology.json first"));
         this.types = Types.bind(graph);
         this.zone = clock.getZone();
-        this.khora = Khora.forSystem(engine, "nutrition", clock, surface::appliedPosition, graph, scope);
+        this.khora = Khora.forSystem(engine, "nutrition", clock, graph, surface::appliedPosition, graph, scope);
         engine.register(khora, engine.lastPosition() + 1);
     }
 
