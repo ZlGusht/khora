@@ -126,6 +126,22 @@ class GraphSurfaceTest {
     }
 
     @Test
+    void answerPositionStopsBeforeALineTheGraphDidNotSee() {
+        ListLog log = new ListLog();
+        Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));
+        GraphSurface surface = new GraphSurface(new Graph(), engine, GRAPH);
+        engine.register(surface, 1);
+        prelude(engine);
+        // Another process appends at position 3; the graph never receives it.
+        log.append(GraphTest.oatmeal());
+
+        Event answer = readMeals(engine, log);
+
+        assertEquals(2, ((Answer) answer.body().action()).position());
+        assertEquals(2, surface.appliedPosition());
+    }
+
+    @Test
     void retractedAfterAnswerStillShowsInThatAnswer() {
         ListLog log = new ListLog();
         Engine engine = new Engine(log, Clock.fixed(T, ZoneOffset.UTC));

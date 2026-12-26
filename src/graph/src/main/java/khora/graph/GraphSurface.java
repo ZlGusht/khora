@@ -32,7 +32,7 @@ public final class GraphSurface implements Surface {
     private final Actor self;
     private final Map<EventId, String> refused = new LinkedHashMap<>();
 
-    /** The position of the last event this surface has seen (applied, skipped or answered); 0 before any. */
+    /** The position up to which this surface has seen every event (applied, skipped or answered); 0 before any. */
     private long appliedPosition;
 
     public GraphSurface(Graph g, Engine engine, Actor self) {
@@ -44,7 +44,11 @@ public final class GraphSurface implements Surface {
     @Override
     public void receive(LoggedEvent e, Delivery d) {
         Event event = e.event();
-        appliedPosition = Math.max(appliedPosition, e.position());
+        // Only a next event moves it: after a line this surface never received (another process
+        // appended it), it stays before that line, so an answer never claims a position it did not see.
+        if (e.position() == appliedPosition + 1) {
+            appliedPosition = e.position();
+        }
         switch (event.body().action()) {
             case Assert a -> {
                 try {
