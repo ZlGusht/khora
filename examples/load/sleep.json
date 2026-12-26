@@ -1,0 +1,54 @@
+[
+ ["_:Sleep"],
+ ["_:Sleep", "type", {"class": "Scope"}],
+ ["_:Sleep", "label", {"text": "Sleep"}],
+
+ ["_:Session"],
+ ["_:Session", "type", {"class": "Class"}],
+ ["_:Session", "label", {"text": "Session"}],
+ ["_:Session", "subClassOf", {"class": "Occurrence"}],
+ ["_:Session", "member_of", {"ref": "_:Sleep"}],
+
+ ["_:Night"],
+ ["_:Night", "type", {"class": "Class"}],
+ ["_:Night", "label", {"text": "Night"}],
+ ["_:Night", "subClassOf", {"ref": "_:Session"}],
+ ["_:Night", "member_of", {"ref": "_:Sleep"}],
+
+ ["_:Phase"],
+ ["_:Phase", "type", {"class": "Class"}],
+ ["_:Phase", "label", {"text": "Phase"}],
+ ["_:Phase", "subClassOf", {"class": "Occurrence"}],
+ ["_:Phase", "member_of", {"ref": "_:Sleep"}],
+
+ ["_:went_to_bed_at"],
+ ["_:went_to_bed_at", "type", {"class": "Property"}],
+ ["_:went_to_bed_at", "label", {"text": "went_to_bed_at"}],
+ ["_:went_to_bed_at", "domain", {"ref": "_:Night"}],
+ ["_:went_to_bed_at", "range", {"class": "Instant"}],
+ ["_:went_to_bed_at", "maxCount", {"number": 1}],
+ ["_:went_to_bed_at", "member_of", {"ref": "_:Sleep"}],
+
+ ["_:in_night"],
+ ["_:in_night", "type", {"class": "Property"}],
+ ["_:in_night", "label", {"text": "in_night"}],
+ ["_:in_night", "domain", {"ref": "_:Phase"}],
+ ["_:in_night", "range", {"ref": "_:Night"}],
+ ["_:in_night", "member_of", {"ref": "_:Sleep"}],
+
+ ["_:phase_kind"],
+ ["_:phase_kind", "type", {"class": "Property"}],
+ ["_:phase_kind", "label", {"text": "phase_kind"}],
+ ["_:phase_kind", "domain", {"ref": "_:Phase"}],
+ ["_:phase_kind", "range", {"class": "Text"}],
+ ["_:phase_kind", "maxCount", {"number": 1}],
+ ["_:phase_kind", "member_of", {"ref": "_:Sleep"}],
+
+ ["_:minutes"],
+ ["_:minutes", "type", {"class": "Property"}],
+ ["_:minutes", "label", {"text": "minutes"}],
+ ["_:minutes", "domain", {"ref": "_:Phase"}],
+ ["_:minutes", "range", {"class": "Number"}],
+ ["_:minutes", "maxCount", {"number": 1}],
+ ["_:minutes", "member_of", {"ref": "_:Sleep"}]
+]

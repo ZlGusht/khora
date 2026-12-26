@@ -36,3 +36,6 @@ project(":codegen").projectDir = file("src/codegen")
 // Content outside the core: the core modules never depend on it.
 include(":examples:nutrition")
 project(":examples:nutrition").projectDir = file("examples/nutrition")
+
+include(":examples:load")
+project(":examples:load").projectDir = file("examples/load")
