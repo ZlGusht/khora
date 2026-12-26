@@ -32,13 +32,17 @@ class BenchTest {
                 .map(c -> c.stream().map(String::trim).toList()).toList();
         assertEquals(6, queries.size());
         for (List<String> q : queries) {
-            for (int i = 2; i < 6; i++) {
+            for (int i = 2; i < 7; i++) {
                 Double.parseDouble(q.get(i));
             }
         }
         List<String> everyMeal = queries.stream().filter(q -> q.get(1).equals("every meal")).findFirst().orElseThrow();
-        assertTrue(Long.parseLong(everyMeal.get(4)) < Long.parseLong(everyMeal.get(5)));
+        assertTrue(Long.parseLong(everyMeal.get(5)) < Long.parseLong(everyMeal.get(6)));
+        for (List<String> q : queries) {
+            assertTrue(Long.parseLong(q.get(5)) > 0, q.toString());
+        }
         assertTrue(lines.stream().anyMatch(l -> l.contains("Session")));
+        assertTrue(lines.stream().anyMatch(l -> l.matches(".*, [1-9][0-9]* of those expanded to a Meal.*")), "no expanded meal");
         assertTrue(lines.stream().anyMatch(l -> l.contains("of those expanded to a Meal")));
     }
 

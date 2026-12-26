@@ -44,12 +44,12 @@ public final class Bench {
             long bytes, long events, long statements, Duration start, long heapBytes, List<QueryRow> queries,
             String sessionNote, String workoutNote) {}
 
-    private record QueryRow(String name, long medianNanos, int things, long answerBytes, long resultBytes) {}
+    private record QueryRow(String name, long graphNanos, long medianNanos, int things, long answerBytes, long resultBytes) {}
 
     /**
      * Runs every size and writes the results to {@code results}.
      *
-     * @return 0
+     * @return 0, or 1 when no size finished
      */
     public static int run(List<Integer> sizes, Duration limit, Path workDir, Path results, PrintStream out) {
         Path root = repoRoot();
@@ -63,20 +63,25 @@ public final class Bench {
         }
         write(results, done, limit);
         out.println("results: " + results);
-        return 0;
+        return done.stream().anyMatch(s -> s.failure().isEmpty()) ? 0 : 1;
     }
 
     private static Sized one(Path root, int size, Duration limit, Path log, PrintStream out) {
+        String stage = "while writing";
+        int written = -1;
         try {
             Files.createDirectories(log.getParent());
             Files.deleteIfExists(log);
             Generator.Written w = write(root, log, size, limit);
+            written = w.records();
             out.println("  written " + w.records() + " in " + w.took().toMillis() + " ms");
+            stage = "while measuring";
             long bytes = Files.size(log);
             long events = lines(log);
             return measure(size, log, w, bytes, events);
         } catch (OutOfMemoryError e) {
-            return failed(size, "out of memory");
+            return failed(size, "out of memory " + stage
+                    + (written >= 0 ? " (" + written + " records written)" : " (records written unknown)"));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -121,15 +126,15 @@ public final class Bench {
         Optional<Instant> from = Optional.of(DAY_START);
         Optional<Instant> to = Optional.of(DAY_START.plus(Duration.ofDays(1)));
         List<QueryRow> rows = new ArrayList<>();
-        rows.add(timed(khora, log, "one day of meals",
+        rows.add(timed(khora, graph, log, "one day of meals",
                 new Query.ByType(meal, Optional.of(ns), Optional.of("eaten_at"), from, to)));
-        rows.add(timed(khora, log, "one day of nights", new Query.ByType(Domains.classIn(graph, "Night", ss),
+        rows.add(timed(khora, graph, log, "one day of nights", new Query.ByType(Domains.classIn(graph, "Night", ss),
                 Optional.of(ss), Optional.of("went_to_bed_at"), from, to)));
-        rows.add(timed(khora, log, "all exercises", plain(Domains.classIn(graph, "Exercise", fs), fs)));
-        rows.add(timed(khora, log, "all cabinets", plain(Domains.classIn(graph, "Cabinet", ws), ws)));
-        rows.add(timed(khora, log, "every meal", plain(meal, ns)));
+        rows.add(timed(khora, graph, log, "all exercises", plain(Domains.classIn(graph, "Exercise", fs), fs)));
+        rows.add(timed(khora, graph, log, "all cabinets", plain(Domains.classIn(graph, "Cabinet", ws), ws)));
+        rows.add(timed(khora, graph, log, "every meal", plain(meal, ns)));
         Query workouts = plain(Domains.classIn(graph, "Workout", fs), fs);
-        rows.add(timed(khora, log, "all workouts (after_meal expanded)", workouts));
+        rows.add(timed(khora, graph, log, "all workouts (after_meal expanded)", workouts));
         Result workoutResult = khora.query(workouts, 0);
         int withMeal = 0;
         int expandedMeals = 0;
@@ -159,8 +164,15 @@ public final class Bench {
         return new Query.ByType(classId, Optional.of(scope), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
-    private static QueryRow timed(Khora khora, Path log, String name, Query q) {
+    private static QueryRow timed(Khora khora, Graph graph, Path log, String name, Query q) {
         long[] nanos = new long[RUNS];
+        long[] inMemory = new long[RUNS];
+        for (int i = 0; i < RUNS; i++) {
+            long t = System.nanoTime();
+            Result.of(graph.answer(q, 0), graph);
+            inMemory[i] = System.nanoTime() - t;
+        }
+        Arrays.sort(inMemory);
         Result result = null;
         long answerBytes = 0;
         for (int i = 0; i < RUNS; i++) {
@@ -171,7 +183,7 @@ public final class Bench {
         }
         Arrays.sort(nanos);
         long resultBytes = EventJson.write(result).getBytes(StandardCharsets.UTF_8).length;
-        return new QueryRow(name, nanos[RUNS / 2], result.things().size(), answerBytes, resultBytes);
+        return new QueryRow(name, inMemory[RUNS / 2], nanos[RUNS / 2], result.things().size(), answerBytes, resultBytes);
     }
 
     /** The bytes of the last line of the file, without its newline: the Answer just logged. */
@@ -231,14 +243,14 @@ public final class Bench {
                     s.statements(), s.start().toNanos() / 1e9, s.heapBytes() / 1e6));
         }
         md.append("\n## Queries\n\n");
-        md.append("Time is the median of ").append(RUNS).append(" runs. Answer bytes: the Answer line in the log. ")
+        md.append("Both times are the median of ").append(RUNS).append(" runs. Answer bytes: the Answer line in the log. ")
                 .append("Result bytes: the same Result as JSON.\n\n");
-        md.append("| size | query | median ms | things | answer bytes | Result bytes |\n");
-        md.append("|---|---|---|---|---|---|\n");
+        md.append("| size | query | graph ms | through the log ms | things | answer bytes | Result bytes |\n");
+        md.append("|---|---|---|---|---|---|---|\n");
         for (Sized s : done) {
             for (QueryRow q : s.queries()) {
-                md.append(String.format(Locale.ROOT, "| %d | %s | %.2f | %d | %d | %d |%n", s.size(), q.name(),
-                        q.medianNanos() / 1e6, q.things(), q.answerBytes(), q.resultBytes()));
+                md.append(String.format(Locale.ROOT, "| %d | %s | %.2f | %.2f | %d | %d | %d |%n", s.size(), q.name(),
+                        q.graphNanos() / 1e6, q.medianNanos() / 1e6, q.things(), q.answerBytes(), q.resultBytes()));
             }
         }
         md.append("\n## How the times were measured\n\n");
@@ -248,9 +260,13 @@ public final class Bench {
                 .append(" per size, checked before each record.\n");
         md.append("- start: in process, once per size: open the log, a fresh Engine, Graph and GraphSurface, ")
                 .append("replay from position 1.\n");
-        md.append("- queries: median of ").append(RUNS).append(" runs on that replayed graph through a checked ")
-                .append("Khora handle, so each run logs a Read and an Answer; the log's size, events and ")
-                .append("statements were measured before the queries.\n");
+        md.append("- queries, graph ms: median of ").append(RUNS).append(" runs of `graph.answer(q, 0)` plus ")
+                .append("`Result.of(answer, graph)` on the replayed graph: the in-memory query and the rebuild of ")
+                .append("the result, no log involved.\n");
+        md.append("- queries, through the log ms: median of ").append(RUNS).append(" runs through a checked ")
+                .append("Khora handle, so each run appends a Read and an Answer to the file log; that append reads ")
+                .append("the whole file and fsyncs, so at large sizes this time is mostly append cost. The log's ")
+                .append("size, events and statements were measured before the queries.\n");
         md.append("- heap: used heap after `System.gc()` right after the replay.\n");
         md.append("- events: lines of the log, ontology loads included; statements: attribute tuples of the ")
                 .append("record asserts.\n");

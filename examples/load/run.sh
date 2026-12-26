@@ -29,15 +29,28 @@ export KHORA_ACTOR=Ic
     echo "| size | wall s | exit | lines printed |"
     echo "|---|---|---|---|"
 } >> "$RESULTS"
+now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
+OUT=$(mktemp)
+ERR=$(mktemp)
 for size in ${SIZES//,/ }; do
     log="$WORK/$size/events.jsonl"
     [ -f "$log" ] || { echo "| $size | - | no log | - |" >> "$RESULTS"; continue; }
-    start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
-    lines=$(KHORA_LOG="$log" "$KHORA" query --type Meal --scope Nutrition 2>/dev/null | wc -l | tr -d ' ')
-    code=${PIPESTATUS[0]}
-    end=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
-    echo "| $size | $(perl -e "printf '%.2f', $end - $start") | $code | $lines |" >> "$RESULTS"
+    start=$(now)
+    KHORA_LOG="$log" "$KHORA" query --type Meal --scope Nutrition > "$OUT" 2> "$ERR"
+    code=$?
+    end=$(now)
+    if [ -z "$start" ] || [ -z "$end" ]; then
+        echo "run.sh: perl timing failed" >&2
+        exit 1
+    fi
+    lines=$(wc -l < "$OUT" | tr -d ' ')
+    note=""
+    if [ "$code" -ne 0 ]; then
+        note=" (stderr: $(head -n 1 "$ERR"))"
+    fi
+    echo "| $size | $(perl -e "printf '%.2f', $end - $start") | $code$note | $lines |" >> "$RESULTS"
 done
+rm -f "$OUT" "$ERR"
 
 first=${SIZES%%,*}
 log="$WORK/$first/events.jsonl"
