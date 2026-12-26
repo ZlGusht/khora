@@ -198,6 +198,124 @@ class FileEventLogTest {
         assertEquals(List.of(new LoggedEvent(1, a)), new FileEventLog(file).readFrom(1));
     }
 
+    @Test
+    void appendDoesNotReadTheWholeFile() {
+        FileEventLog log = new FileEventLog(dir.resolve("events.jsonl"));
+        log.append(event());
+        long afterFirst = log.bytesReadForCounting();
+
+        for (int i = 0; i < 100; i++) {
+            log.append(event());
+        }
+
+        assertEquals(afterFirst, log.bytesReadForCounting(), "appends on one instance count nothing again");
+        assertEquals(101, log.lastPosition());
+        assertEquals(afterFirst, log.bytesReadForCounting(), "lastPosition counts nothing again either");
+    }
+
+    @Test
+    void twoInstancesAlternate() {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog first = new FileEventLog(file);
+        FileEventLog second = new FileEventLog(file);
+        List<Event> written = new java.util.ArrayList<>();
+
+        for (int i = 0; i < 10; i++) {
+            Event a = event();
+            Event b = event();
+            assertEquals(2L * i + 1, first.append(a));
+            assertEquals(2L * i + 2, second.append(b));
+            written.add(a);
+            written.add(b);
+        }
+
+        assertEquals(20, first.lastPosition());
+        assertEquals(20, second.lastPosition());
+        List<LoggedEvent> expected = new java.util.ArrayList<>();
+        for (int i = 0; i < written.size(); i++) {
+            expected.add(new LoggedEvent(i + 1, written.get(i)));
+        }
+        assertEquals(expected, first.readFrom(1));
+        assertEquals(expected, second.readFrom(1));
+    }
+
+    @Test
+    void cutOffAfterCachingIsRefused() throws IOException {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog log = new FileEventLog(file);
+        log.append(event());
+        log.append(event());
+        assertEquals(2, log.lastPosition());
+        String full = "{\"v\":2,\"event\":" + EventJson.write(event()) + "}";
+        Files.writeString(file, full.substring(0, full.length() / 2), StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.APPEND);
+        byte[] before = Files.readAllBytes(file);
+
+        assertEquals(3, log.lastPosition(), "a cut-off last line still counts");
+        LogFormatException e = assertThrows(LogFormatException.class, () -> log.append(event()));
+
+        assertTrue(e.getMessage().contains("line 3"), e.getMessage());
+        assertTrue(e.getMessage().contains("cut off"), e.getMessage());
+        assertArrayEquals(before, Files.readAllBytes(file));
+        LogFormatException broken = assertThrows(LogFormatException.class, () -> log.readFrom(1));
+        assertTrue(broken.getMessage().contains("line 3"), broken.getMessage());
+    }
+
+    @Test
+    void shrunkFileIsRefused() throws IOException {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog log = new FileEventLog(file);
+        log.append(event());
+        log.append(event());
+        long was = Files.size(file);
+        List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        Files.writeString(file, lines.getFirst() + "\n", StandardCharsets.UTF_8);
+        long now = Files.size(file);
+        byte[] before = Files.readAllBytes(file);
+
+        LogFormatException e = assertThrows(LogFormatException.class, () -> log.append(event()));
+
+        assertEquals("the log file shrank: was " + was + " bytes, now " + now, e.getMessage());
+        assertArrayEquals(before, Files.readAllBytes(file));
+        LogFormatException last = assertThrows(LogFormatException.class, log::lastPosition);
+        assertEquals("the log file shrank: was " + was + " bytes, now " + now, last.getMessage());
+    }
+
+    @Test
+    void readsLineByLine() throws IOException {
+        Path file = dir.resolve("events.jsonl");
+        Event a = event();
+        String line = "{\"v\":2,\"event\":" + EventJson.write(a) + "}\n";
+        Files.writeString(file, line.repeat(10_000), StandardCharsets.UTF_8);
+        FileEventLog log = new FileEventLog(file);
+
+        List<LoggedEvent> all = log.readFrom(1);
+
+        assertEquals(10_000, all.size());
+        for (int i = 0; i < all.size(); i++) {
+            assertEquals(new LoggedEvent(i + 1, a), all.get(i));
+        }
+        assertEquals(List.of(new LoggedEvent(9_999, a), new LoggedEvent(10_000, a)), log.readFrom(9_999));
+        long counted = log.bytesReadForCounting();
+        assertEquals(10_000, log.lastPosition());
+        assertEquals(counted, log.bytesReadForCounting(), "readFrom left the count cached");
+        assertEquals(10_001, log.append(event()));
+    }
+
+    @Test
+    void offsetsAreLong() {
+        long base = Integer.MAX_VALUE + 10L;
+        byte[] chunk = "ab\ncde\nfg".getBytes(StandardCharsets.UTF_8);
+
+        FileEventLog.LineScan scan = FileEventLog.scanLines(chunk, chunk.length, base);
+
+        assertEquals(2, scan.lines());
+        assertEquals(base + 7, scan.endOfLastLine());
+        FileEventLog.LineScan none = FileEventLog.scanLines(chunk, 2, base);
+        assertEquals(0, none.lines());
+        assertEquals(-1, none.endOfLastLine());
+    }
+
     private static Tuple number(String temp, String digits) {
         return new Tuple(
                 new Identity.Temp(temp), Optional.of("amount"), Optional.of(new Value.Number(new BigDecimal(digits))));

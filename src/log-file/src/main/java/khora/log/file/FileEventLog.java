@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -25,14 +26,23 @@ import khora.event.EventJson;
  * event is the object {@link EventJson} writes. A position is the line number, from 1; it is not
  * stored in the line.
  *
- * <p>Several processes may use the same file. Appends hold an exclusive lock on the file, count
- * its lines, write one line and force it to disk. Reads hold a shared lock, so they never see half
- * of a line being written.
+ * <p>Several processes may use the same file. Appends hold an exclusive lock on the file, write one
+ * line and force it to disk. Reads hold a shared lock, so they never see half of a line being
+ * written.
+ *
+ * <p>Each instance remembers how far it has counted: {@code knownBytes}, the offset just after the
+ * last newline it has seen, and {@code knownLines}, the number of lines up to there. Under the lock
+ * it compares this with the file's size and counts only the bytes past {@code knownBytes}, so an
+ * append does not read the file. A file smaller than {@code knownBytes} is refused. All offsets
+ * and counts are {@code long}.
  */
 public final class FileEventLog implements EventLog {
 
     /** The version every line carries. */
     static final int VERSION = 2;
+
+    /** Size of the chunks the file is read in. */
+    private static final int CHUNK = 64 * 1024;
 
     /** Same number handling as {@link EventJson}, so numbers keep their exact digits. */
     private static final ObjectMapper MAPPER = EventJson.mapperBuilder()
@@ -40,6 +50,15 @@ public final class FileEventLog implements EventLog {
             .build();
 
     private final Path file;
+
+    /** Offset just after the last newline this instance has counted; guarded by {@code this}. */
+    private long knownBytes;
+
+    /** Number of lines in {@code [0, knownBytes)}; guarded by {@code this}. */
+    private long knownLines;
+
+    /** Bytes read to count lines past {@code knownBytes}; a test seam, see {@link #bytesReadForCounting()}. */
+    private long bytesReadForCounting;
 
     /** Opens the log at {@code file}, creating its parent folders and the file when missing. */
     public FileEventLog(Path file) {
@@ -55,91 +74,163 @@ public final class FileEventLog implements EventLog {
     }
 
     @Override
-    public long append(Event e) {
+    public synchronized long append(Event e) {
         byte[] line = ("{\"v\":" + VERSION + ",\"event\":" + EventJson.write(e) + "}\n")
                 .getBytes(StandardCharsets.UTF_8);
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
                 FileLock lock = channel.lock()) {
-            byte[] content = readAll(channel);
-            if (content.length > 0 && content[content.length - 1] != '\n') {
-                throw new LogFormatException(
-                        "line " + countLines(content) + ": cut off (no newline at the end); refusing to append");
-            }
-            long position = countLines(content) + 1;
-            ByteBuffer buffer = ByteBuffer.wrap(line);
-            long at = content.length;
-            while (buffer.hasRemaining()) {
-                at += channel.write(buffer, at);
-            }
-            channel.force(true);
-            return position;
+            return writeLines(channel, line, 1);
         } catch (IOException ex) {
             throw new UncheckedIOException("cannot append to event log " + file, ex);
         }
     }
 
-    @Override
-    public List<LoggedEvent> readFrom(long position) {
-        List<String> lines = lines(read());
-        List<LoggedEvent> events = new ArrayList<>();
-        for (long n = Math.max(position, 1); n <= lines.size(); n++) {
-            events.add(new LoggedEvent(n, parse(n, lines.get((int) (n - 1)))));
+    /**
+     * Appends {@code count} whole lines, given as {@code bytes}, under the exclusive lock the caller
+     * holds, forces them to disk and returns the position of the first. Refuses, writing nothing,
+     * when the file does not end in a newline.
+     */
+    private long writeLines(FileChannel channel, byte[] bytes, long count) throws IOException {
+        long size = catchUp(channel);
+        if (size != knownBytes) {
+            throw new LogFormatException(
+                    "line " + (knownLines + 1) + ": cut off (no newline at the end); refusing to append");
         }
-        return events;
+        ByteBuffer buffer = ByteBuffer.wrap(bytes);
+        long at = knownBytes;
+        while (buffer.hasRemaining()) {
+            at += channel.write(buffer, at);
+        }
+        channel.force(true);
+        long first = knownLines + 1;
+        knownBytes = at;
+        knownLines += count;
+        return first;
     }
 
     @Override
-    public long lastPosition() {
-        return countLines(read());
-    }
-
-    private byte[] read() {
+    public synchronized List<LoggedEvent> readFrom(long position) {
+        long from = Math.max(position, 1);
+        List<LoggedEvent> events = new ArrayList<>();
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
                 FileLock lock = channel.lock(0, Long.MAX_VALUE, true)) {
-            return readAll(channel);
+            long size = channel.size();
+            refuseShrink(size);
+            ByteBuffer buffer = ByteBuffer.allocate(CHUNK);
+            ByteArrayOutputStream current = new ByteArrayOutputStream();
+            long at = 0;
+            long lineNumber = 1;
+            long endOfLastLine = 0;
+            while (at < size) {
+                buffer.clear();
+                int n = channel.read(buffer, at);
+                if (n < 0) {
+                    break;
+                }
+                byte[] chunk = buffer.array();
+                int start = 0;
+                for (int i = 0; i < n; i++) {
+                    if (chunk[i] == '\n') {
+                        if (lineNumber >= from) {
+                            current.write(chunk, start, i - start);
+                            events.add(new LoggedEvent(lineNumber, parse(lineNumber, decode(current))));
+                            current.reset();
+                        }
+                        start = i + 1;
+                        lineNumber++;
+                        endOfLastLine = at + i + 1;
+                    }
+                }
+                if (lineNumber >= from) {
+                    current.write(chunk, start, n - start);
+                }
+                at += n;
+            }
+            if (at > endOfLastLine && lineNumber >= from) {
+                events.add(new LoggedEvent(lineNumber, parse(lineNumber, decode(current))));
+            }
+            knownBytes = endOfLastLine;
+            knownLines = lineNumber - 1;
+            return events;
         } catch (IOException e) {
             throw new UncheckedIOException("cannot read event log " + file, e);
         }
     }
 
-    private static byte[] readAll(FileChannel channel) throws IOException {
-        ByteBuffer buffer = ByteBuffer.allocate((int) channel.size());
-        while (buffer.hasRemaining()) {
-            if (channel.read(buffer, buffer.position()) < 0) {
-                break;
-            }
+    @Override
+    public synchronized long lastPosition() {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
+                FileLock lock = channel.lock(0, Long.MAX_VALUE, true)) {
+            long size = catchUp(channel);
+            // a cut-off last line still counts
+            return size > knownBytes ? knownLines + 1 : knownLines;
+        } catch (IOException e) {
+            throw new UncheckedIOException("cannot read event log " + file, e);
         }
-        return buffer.array();
     }
 
-    /** Lines end with a newline; a last line without one (cut off) still counts. */
-    private static long countLines(byte[] content) {
+    /**
+     * Counts the lines in {@code [knownBytes, size)} and moves {@code knownBytes} and
+     * {@code knownLines} to the last newline found. The caller holds a lock on the file. Returns the
+     * file's size, which is larger than {@code knownBytes} exactly when the last line is cut off.
+     */
+    private long catchUp(FileChannel channel) throws IOException {
+        long size = channel.size();
+        refuseShrink(size);
+        ByteBuffer buffer = ByteBuffer.allocate(CHUNK);
+        long at = knownBytes;
+        while (at < size) {
+            buffer.clear();
+            int n = channel.read(buffer, at);
+            if (n < 0) {
+                break;
+            }
+            bytesReadForCounting += n;
+            LineScan scan = scanLines(buffer.array(), n, at);
+            if (scan.lines() > 0) {
+                knownLines += scan.lines();
+                knownBytes = scan.endOfLastLine();
+            }
+            at += n;
+        }
+        return size;
+    }
+
+    private void refuseShrink(long size) {
+        if (size < knownBytes) {
+            throw new LogFormatException("the log file shrank: was " + knownBytes + " bytes, now " + size);
+        }
+    }
+
+    /**
+     * The newlines in {@code chunk[0, length)}, which starts at file offset {@code base}: how many,
+     * and the offset just after the last one, or -1 when there is none.
+     */
+    static LineScan scanLines(byte[] chunk, int length, long base) {
         long lines = 0;
-        for (byte b : content) {
-            if (b == '\n') {
+        long endOfLastLine = -1;
+        for (int i = 0; i < length; i++) {
+            if (chunk[i] == '\n') {
                 lines++;
+                endOfLastLine = base + i + 1;
             }
         }
-        if (content.length > 0 && content[content.length - 1] != '\n') {
-            lines++;
-        }
-        return lines;
+        return new LineScan(lines, endOfLastLine);
     }
 
-    private static List<String> lines(byte[] content) {
-        String text = new String(content, StandardCharsets.UTF_8);
-        List<String> lines = new ArrayList<>();
-        int start = 0;
-        while (start < text.length()) {
-            int end = text.indexOf('\n', start);
-            if (end < 0) {
-                lines.add(text.substring(start));
-                break;
-            }
-            lines.add(text.substring(start, end));
-            start = end + 1;
-        }
-        return lines;
+    /** The result of {@link #scanLines}. */
+    record LineScan(long lines, long endOfLastLine) {}
+
+    /**
+     * Test seam: the bytes this instance has read to count lines past what it already knew. It
+     * stays the same across appends that find the file as this instance left it.
+     */
+    synchronized long bytesReadForCounting() {
+        return bytesReadForCounting;
+    }
+
+    private static String decode(ByteArrayOutputStream line) {
+        return line.toString(StandardCharsets.UTF_8);
     }
 
     private static Event parse(long lineNumber, String line) {
