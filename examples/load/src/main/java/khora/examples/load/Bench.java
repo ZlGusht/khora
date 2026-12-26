@@ -8,6 +8,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,7 +31,8 @@ import khora.sdk.Khora;
 /**
  * The load bench: per size, writes records into a fresh log with {@link Generator}, then measures the
  * log, a replay of it into a fresh graph, six queries and the heap, and writes a Markdown table.
- * Each size's log stays at {@code <work>/<size>/events.jsonl} so {@code run.sh} can time the CLI on it.
+ * Each size leaves {@code <work>/<size>/written.jsonl}, a copy of the log taken right after the write and before
+ * any query, so {@code run.sh} can time the CLI on the log as written, and {@code label.txt} with the size label.
  */
 public final class Bench {
 
@@ -74,17 +76,26 @@ public final class Bench {
             Files.deleteIfExists(log);
             Generator.Written w = write(root, log, size, limit);
             written = w.records();
+            // the log exactly as written, before any query appends to it: run.sh times the CLI on this copy
+            Files.copy(log, log.resolveSibling("written.jsonl"), StandardCopyOption.REPLACE_EXISTING);
             out.println("  written " + w.records() + " in " + w.took().toMillis() + " ms");
             stage = "while measuring";
             long bytes = Files.size(log);
             long events = lines(log);
-            return measure(size, log, w, bytes, events);
+            Sized sized = measure(size, log, w, bytes, events);
+            Files.writeString(log.resolveSibling("label.txt"), label(sized) + "\n");
+            return sized;
         } catch (OutOfMemoryError e) {
             return failed(size, "out of memory " + stage
                     + (written >= 0 ? " (" + written + " records written)" : " (records written unknown)"));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** The size as requested, and when the write limit stopped it, how many records were really written. */
+    private static String label(Sized s) {
+        return s.stoppedAtLimit() ? s.size() + " (stopped: " + s.written() + " written)" : Integer.toString(s.size());
     }
 
     private static Sized failed(int size, String why) {
@@ -231,25 +242,27 @@ public final class Bench {
         md.append("|---|---|---|---|---|---|---|---|---|---|\n");
         for (Sized s : done) {
             if (s.failure().isPresent()) {
-                md.append("| ").append(s.size()).append(" | ").append(s.failure().get())
+                md.append("| ").append(label(s)).append(" | ").append(s.failure().get())
                         .append(" | - | - | - | - | - | - | - | - |\n");
                 continue;
             }
             double secs = s.writeTook().toNanos() / 1e9;
-            md.append(String.format(Locale.ROOT, "| %d | %s | %d | %.1f | %.0f | %.1f | %d | %d | %.2f | %.0f |%n",
-                    s.size(),
+            md.append(String.format(Locale.ROOT, "| %s | %s | %d | %.1f | %.0f | %.1f | %d | %d | %.2f | %.0f |%n",
+                    label(s),
                     s.stoppedAtLimit() ? "stopped at limit after " + s.written() + " records" : "finished",
                     s.written(), secs, secs > 0 ? s.written() / secs : 0, s.bytes() / 1e6, s.events(),
                     s.statements(), s.start().toNanos() / 1e9, s.heapBytes() / 1e6));
         }
         md.append("\n## Queries\n\n");
+        md.append("A size shown as \"N (stopped: M written)\" hit the write limit: everything in its rows was ")
+                .append("measured on M records, not N.\n\n");
         md.append("Both times are the median of ").append(RUNS).append(" runs. Answer bytes: the Answer line in the log. ")
                 .append("Result bytes: the same Result as JSON.\n\n");
         md.append("| size | query | graph ms | through the log ms | things | answer bytes | Result bytes |\n");
         md.append("|---|---|---|---|---|---|---|\n");
         for (Sized s : done) {
             for (QueryRow q : s.queries()) {
-                md.append(String.format(Locale.ROOT, "| %d | %s | %.2f | %.2f | %d | %d | %d |%n", s.size(), q.name(),
+                md.append(String.format(Locale.ROOT, "| %s | %s | %.2f | %.2f | %d | %d | %d |%n", label(s), q.name(),
                         q.graphNanos() / 1e6, q.medianNanos() / 1e6, q.things(), q.answerBytes(), q.resultBytes()));
             }
         }
@@ -270,7 +283,8 @@ public final class Bench {
         md.append("- heap: used heap after `System.gc()` right after the replay.\n");
         md.append("- events: lines of the log, ontology loads included; statements: attribute tuples of the ")
                 .append("record asserts.\n");
-        md.append("- the CLI start column is added by `run.sh`.\n");
+        md.append("- the CLI start column is added by `run.sh`, on `written.jsonl`: a copy of the log taken right after ")
+                .append("the write, before any query appended to it.\n");
         md.append("\n## Findings\n\n");
         int n = 1;
         md.append(n++).append(". `FileEventLog.append` reads the whole file and fsyncs on every append, so ")
@@ -284,7 +298,7 @@ public final class Bench {
         md.append("(write wall time only, the ontology load excluded).\n");
         for (Sized s : done) {
             if (s.stoppedAtLimit()) {
-                md.append(n++).append(". Size ").append(s.size()).append(" stopped at the limit after ")
+                md.append(n++).append(". Size ").append(label(s)).append(" stopped at the limit after ")
                         .append(s.written()).append(" records (")
                         .append(String.format(Locale.ROOT, "%.0f", s.written() / (s.writeTook().toNanos() / 1e9)))
                         .append(" records/s); everything else was measured on those.\n");
@@ -292,14 +306,14 @@ public final class Bench {
         }
         for (Sized s : done) {
             if (s.failure().isPresent()) {
-                md.append(n++).append(". Size ").append(s.size()).append(": ").append(s.failure().get()).append(".\n");
+                md.append(n++).append(". Size ").append(label(s)).append(": ").append(s.failure().get()).append(".\n");
             }
         }
         for (Sized s : done) {
             if (s.failure().isEmpty()) {
-                md.append(n++).append(". Session in two scopes, size ").append(s.size())
+                md.append(n++).append(". Session in two scopes, size ").append(label(s))
                         .append(": `graph.classNamed(\"Session\")` ").append(s.sessionNote()).append("\n");
-                md.append(n++).append(". Workout query, size ").append(s.size()).append(": ")
+                md.append(n++).append(". Workout query, size ").append(label(s)).append(": ")
                         .append(s.workoutNote()).append(".\n");
             }
         }

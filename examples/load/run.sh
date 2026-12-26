@@ -24,7 +24,9 @@ export KHORA_ACTOR=Ic
     echo "## CLI start"
     echo
     echo "Wall time of one \`khora query --type Meal --scope Nutrition\` (a new JVM, the log opened and replayed,"
-    echo "the query answered and printed), on each size's log after the bench, with the default heap."
+    echo "the query answered and printed), on a copy of each size's log exactly as written (records only, before any query of the bench"
+    echo "appended its Read and Answer events), with the default heap. A size shown as \"N (stopped: M written)\""
+    echo "hit the write limit; its log holds M records."
     echo
     echo "| size | wall s | exit | lines printed |"
     echo "|---|---|---|---|"
@@ -33,8 +35,9 @@ now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 OUT=$(mktemp)
 ERR=$(mktemp)
 for size in ${SIZES//,/ }; do
-    log="$WORK/$size/events.jsonl"
-    [ -f "$log" ] || { echo "| $size | - | no log | - |" >> "$RESULTS"; continue; }
+    log="$WORK/$size/written.jsonl"
+    label=$(cat "$WORK/$size/label.txt" 2>/dev/null || echo "$size")
+    [ -f "$log" ] || { echo "| $label | - | no log | - |" >> "$RESULTS"; continue; }
     start=$(now)
     KHORA_LOG="$log" "$KHORA" query --type Meal --scope Nutrition > "$OUT" 2> "$ERR"
     code=$?
@@ -48,12 +51,13 @@ for size in ${SIZES//,/ }; do
     if [ "$code" -ne 0 ]; then
         note=" (stderr: $(head -n 1 "$ERR"))"
     fi
-    echo "| $size | $(perl -e "printf '%.2f', $end - $start") | $code$note | $lines |" >> "$RESULTS"
+    echo "| $label | $(perl -e "printf '%.2f', $end - $start") | $code$note | $lines |" >> "$RESULTS"
 done
 rm -f "$OUT" "$ERR"
 
 first=${SIZES%%,*}
-log="$WORK/$first/events.jsonl"
+log="$WORK/$first/written.jsonl"
+firstlabel=$(cat "$WORK/$first/label.txt" 2>/dev/null || echo "$first")
 errfile=$(mktemp)
 KHORA_LOG="$log" "$KHORA" query --type Session > /dev/null 2> "$errfile"
 code=$?
@@ -61,7 +65,7 @@ code=$?
     echo
     echo "## Findings: the CLI"
     echo
-    echo "- \`khora query --type Session\` on the log of size $first: exit $code, stderr:"
+    echo "- \`khora query --type Session\` on the log of size $firstlabel: exit $code, stderr:"
     echo
     sed 's/^/      /' "$errfile"
 } >> "$RESULTS"

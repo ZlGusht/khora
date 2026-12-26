@@ -13,7 +13,8 @@ a fixed order, with seed 42.
 Per size (default 10 000, 100 000 and 1 000 000 records, each on a fresh log):
 
 - write time and records per second, with a write limit per size (default 15 minutes); a size that hits it
-  stops, says so in the table, and the rest is measured on what was written;
+  stops, says so in the table, and the rest is measured on what was written. Every table and finding then
+  labels that size "N (stopped: M written)", with M the records really written;
 - start: opening the log and replaying it into a fresh graph, in process (once);
 - CLI start: the wall time of one `khora query --type Meal --scope Nutrition`, timed by `run.sh`;
 - six queries (one day of meals, one day of nights, all exercises, all cabinets, every meal, all workouts with
@@ -21,8 +22,9 @@ Per size (default 10 000, 100 000 and 1 000 000 records, each on a fresh log):
   same Result as JSON;
 - log size, events, statements and the heap used after a GC.
 
-`Bench` leaves each size's log at `build/work/<size>/events.jsonl`; `run.sh` then times the installed CLI on
-it and appends the CLI column and the CLI findings (including what `khora query --type Session` prints) to
+Right after writing, and before any query, `Bench` copies each size's log to `build/work/<size>/written.jsonl`
+(the queries append a Read and an Answer to `events.jsonl` and grow it, so that file is not the log the Sizes
+table describes). `run.sh` times the installed CLI on `written.jsonl`, the log exactly as written, and appends the CLI column and the CLI findings (including what `khora query --type Session` prints) to
 `results.md`.
 
 ## Run

@@ -41,6 +41,10 @@ class BenchTest {
         for (List<String> q : queries) {
             assertTrue(Long.parseLong(q.get(5)) > 0, q.toString());
         }
+        long eventsColumn = Long.parseLong(lines.stream().filter(l -> l.startsWith("| 200 | finished")).findFirst()
+                .orElseThrow().split("\\|")[7].trim());
+        assertEquals(eventsColumn, Files.readAllLines(tmp.resolve("200/written.jsonl")).size());
+        assertTrue(Files.size(tmp.resolve("200/events.jsonl")) > Files.size(tmp.resolve("200/written.jsonl")));
         assertTrue(lines.stream().anyMatch(l -> l.contains("Session")));
         assertTrue(lines.stream().anyMatch(l -> l.matches(".*, [1-9][0-9]* of those expanded to a Meal.*")), "no expanded meal");
         assertTrue(lines.stream().anyMatch(l -> l.contains("of those expanded to a Meal")));
@@ -54,5 +58,18 @@ class BenchTest {
         String md = Files.readString(results);
         assertTrue(md.contains("stopped at limit after"), md);
         assertTrue(md.contains("every meal"), md);
+    }
+
+    @Test
+    void everyTableShowsTheRecordsActuallyWritten() throws Exception {
+        Path results = tmp.resolve("r.md");
+        Bench.run(List.of(1_000_000), Duration.ofMillis(300), tmp, results,
+                new PrintStream(new ByteArrayOutputStream()));
+        List<String> lines = Files.readAllLines(results);
+        String label = Files.readString(tmp.resolve("1000000/label.txt")).trim();
+        assertTrue(label.matches("1000000 \\(stopped: [1-9][0-9]* written\\)"), label);
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("| " + label + " | every meal | ")), "Queries row");
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("| " + label + " | stopped at limit")), "Sizes row");
+        assertTrue(lines.stream().anyMatch(l -> l.contains("size " + label)), "findings");
     }
 }
