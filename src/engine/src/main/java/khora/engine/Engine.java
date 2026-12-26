@@ -53,6 +53,29 @@ public final class Engine {
     }
 
     /**
+     * As {@link #emit} for each event, in order, but the group is appended to the log at once with
+     * {@link EventLog#appendAll} before any of it is delivered. Returns the logged events, at
+     * consecutive positions. An empty list appends and delivers nothing.
+     */
+    public List<LoggedEvent> emitAll(Surface from, List<Event> events) {
+        if (events.isEmpty()) {
+            return List.of();
+        }
+        List<Event> stamped = events.stream().map(e -> e.withRecorded(clock.instant())).toList();
+        long first = log.appendAll(stamped);
+        List<LoggedEvent> logged = new ArrayList<>(stamped.size());
+        for (int i = 0; i < stamped.size(); i++) {
+            LoggedEvent l = new LoggedEvent(first + i, stamped.get(i));
+            logged.add(l);
+            queue.add(new Pending(l, from));
+        }
+        if (!draining) {
+            drain();
+        }
+        return List.copyOf(logged);
+    }
+
+    /**
      * Delivers the log from {@code fromPosition} on to {@code s} as {@link Delivery#CATCH_UP}, then
      * adds {@code s} for live delivery. Events logged during the catch-up, by {@code s} or anyone
      * else, reach {@code s} live (except its own), with no gap and no duplicate.

@@ -119,13 +119,47 @@ public final class Khora implements Surface {
                 throw new RefusedException(refusals);
             }
         }
-        LoggedEvent logged = engine.emit(this, new Event(
+        LoggedEvent logged = engine.emit(this, assertEvent(tuples, occurred));
+        return new Receipt(logged.event().id(), logged.position());
+    }
+
+    /**
+     * Emits one assert per draft, in order, at consecutive positions, with one log write for the
+     * group. Each draft becomes its own event, with its own id and {@code occurred}. When this handle
+     * checks, every draft is checked first, the default scope included, against the graph as it is
+     * before the group: so a draft cannot refer to a thing another draft of the group creates.
+     *
+     * @throws RefusedException naming the first refused draft; nothing of the group is emitted then
+     */
+    public List<Receipt> assertAll(List<Draft> drafts) {
+        List<List<Tuple>> checkedTuples = new ArrayList<>(drafts.size());
+        for (int i = 0; i < drafts.size(); i++) {
+            List<Tuple> tuples = drafts.get(i).tuples();
+            if (checker != null) {
+                tuples = withDefaultScope(tuples);
+                List<khora.ontology.Refusal> refusals = checker.check(tuples);
+                if (!refusals.isEmpty()) {
+                    throw new RefusedException(i, refusals);
+                }
+            }
+            checkedTuples.add(tuples);
+        }
+        List<Event> events = new ArrayList<>(drafts.size());
+        for (int i = 0; i < drafts.size(); i++) {
+            events.add(assertEvent(checkedTuples.get(i), drafts.get(i).occurred()));
+        }
+        return engine.emitAll(this, events).stream()
+                .map(logged -> new Receipt(logged.event().id(), logged.position()))
+                .toList();
+    }
+
+    private Event assertEvent(List<Tuple> tuples, Optional<Instant> occurred) {
+        return new Event(
                 EventId.next(),
                 Optional.empty(),
                 Optional.empty(),
                 occurred,
-                new Emitted(actor, new Action.Assert(tuples))));
-        return new Receipt(logged.event().id(), logged.position());
+                new Emitted(actor, new Action.Assert(tuples)));
     }
 
     private List<Tuple> withDefaultScope(List<Tuple> tuples) {

@@ -164,6 +164,78 @@ class EngineTest {
         assertEquals(List.of(new Got(all.get(0), Delivery.CATCH_UP), new Got(all.get(2), Delivery.LIVE)), got);
     }
 
+    @Test
+    void emitAllAppendsThenDeliversInOrder() {
+        Recorder emitter = new Recorder();
+        Recorder other = new Recorder();
+        List<Long> seenLast = new ArrayList<>();
+        engine.register(emitter, 1);
+        engine.register((e, d) -> seenLast.add(log.lastPosition()), 1);
+        engine.register(other, 1);
+        Event first = read(Optional.of(Instant.parse("2026-12-17T08:00:00Z")));
+        Event second = read(Optional.empty());
+        Event third = read(Optional.empty());
+
+        List<LoggedEvent> logged = engine.emitAll(emitter, List.of(first, second, third));
+
+        assertEquals(List.of(1L, 2L, 3L), logged.stream().map(LoggedEvent::position).toList());
+        assertEquals(List.of(first.id(), second.id(), third.id()),
+                logged.stream().map(l -> l.event().id()).toList());
+        assertEquals(List.of(Optional.of(T), Optional.of(T), Optional.of(T)),
+                logged.stream().map(l -> l.event().recorded()).toList());
+        assertEquals(first.occurred(), logged.getFirst().event().occurred());
+        assertEquals(logged, log.readFrom(1));
+        assertEquals(List.of(3L, 3L, 3L), seenLast);
+        assertEquals(List.of(), emitter.got);
+        assertEquals(List.of(
+                new Got(logged.get(0), Delivery.LIVE),
+                new Got(logged.get(1), Delivery.LIVE),
+                new Got(logged.get(2), Delivery.LIVE)), other.got);
+    }
+
+    @Test
+    void emitAllFromInsideReceiveIsDeliveredAfterTheCurrentEvent() {
+        Recorder a = new Recorder();
+        Recorder c = new Recorder();
+        engine.register(a, 1);
+        engine.register((e, d) -> {
+            if (d == Delivery.LIVE && e.event().body().action() instanceof Action.Read) {
+                engine.emitAll(new Recorder(), List.of(answer(e.event().id()), answer(e.event().id())));
+            }
+        }, 1);
+        engine.register(c, 1);
+
+        engine.emit(a, read(Optional.empty()));
+
+        List<LoggedEvent> all = log.readFrom(1);
+        assertEquals(3, all.size());
+        assertEquals(List.of(
+                new Got(all.get(0), Delivery.LIVE),
+                new Got(all.get(1), Delivery.LIVE),
+                new Got(all.get(2), Delivery.LIVE)), c.got);
+    }
+
+    @Test
+    void emitAllEmptyDoesNothing() {
+        Recorder other = new Recorder();
+        engine.register(other, 1);
+
+        List<LoggedEvent> logged = engine.emitAll(new Recorder(), List.of());
+
+        assertEquals(List.of(), logged);
+        assertEquals(0, log.lastPosition());
+        assertEquals(0, log.appendAllCalls);
+        assertEquals(List.of(), other.got);
+    }
+
+    @Test
+    void defaultAppendAllOfNothingReturnsTheNextPosition() {
+        log.append(read(Optional.empty()));
+
+        assertEquals(2, log.appendAll(List.of()));
+        assertEquals(1, log.lastPosition());
+    }
+
     private static Event read(Optional<Instant> occurred) {
         return new Event(
                 EventId.next(),
@@ -208,6 +280,13 @@ class EngineTest {
     /** An in-memory log: positions start at 1. */
     private static final class ListLog implements EventLog {
         private final List<Event> events = new ArrayList<>();
+        int appendAllCalls;
+
+        @Override
+        public long appendAll(List<Event> group) {
+            appendAllCalls++;
+            return EventLog.super.appendAll(group);
+        }
 
         @Override
         public long append(Event e) {

@@ -3,14 +3,17 @@ package khora.sdk;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import khora.engine.Engine;
 import khora.engine.LoggedEvent;
@@ -267,5 +270,132 @@ class KhoraTest {
         Receipt r = system.assertTuples(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
                 .build(), Optional.empty());
         assertEquals("system:ingest", log.readFrom(r.position()).getFirst().event().body().by().id());
+    }
+
+    private List<khora.event.Tuple> checkedNote(String body) {
+        return new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .set("_:n", "body", new Text(body)).build();
+    }
+
+    @Test
+    void assertAllEmitsEveryDraft() {
+        startChecked();
+        long before = engine.lastPosition();
+        Instant earlier = Instant.parse("2026-12-17T08:00:00Z");
+
+        List<Receipt> receipts = checked.assertAll(List.of(
+                new Draft(checkedNote("one"), Optional.of(earlier)),
+                new Draft(checkedNote("two"), Optional.empty()),
+                new Draft(checkedNote("three"), Optional.of(T))));
+
+        assertEquals(List.of(before + 1, before + 2, before + 3), receipts.stream().map(Receipt::position).toList());
+        assertEquals(3, receipts.stream().map(Receipt::id).distinct().count());
+        assertEquals(before + 3, engine.lastPosition());
+        List<LoggedEvent> logged = log.readFrom(before + 1);
+        assertEquals(receipts.stream().map(Receipt::id).toList(), logged.stream().map(l -> l.event().id()).toList());
+        assertEquals(List.of(Optional.of(earlier), Optional.<Instant>empty(), Optional.of(T)),
+                logged.stream().map(l -> l.event().occurred()).toList());
+        for (LoggedEvent l : logged) {
+            assertInstanceOf(Assert.class, l.event().body().action());
+            assertEquals(ME, l.event().body().by());
+        }
+        for (Receipt r : receipts) {
+            assertTrue(graph.isThing(r.id() + "/0"), "the graph applied " + r.id());
+        }
+    }
+
+    @Test
+    void assertAllOnAnUncheckedHandleEmitsTheGroup() {
+        start();
+
+        List<Receipt> receipts = khora.assertAll(List.of(
+                new Draft(note(), Optional.empty()), new Draft(note(), Optional.of(T))));
+
+        assertEquals(List.of(2L, 3L), receipts.stream().map(Receipt::position).toList());
+        Assert a = (Assert) log.readFrom(2).getFirst().event().body().action();
+        assertEquals(note(), a.tuples());
+    }
+
+    @Test
+    void assertAllOfNothingEmitsNothing() {
+        startChecked();
+        long before = engine.lastPosition();
+
+        assertEquals(List.of(), checked.assertAll(List.of()));
+        assertEquals(before, engine.lastPosition());
+    }
+
+    @Test
+    void aRefusedDraftEmitsNothing() {
+        startChecked();
+        long before = engine.lastPosition();
+        List<khora.event.Tuple> bad = new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .set("_:n", "colour", new Text("red")).build();
+
+        RefusedException e = assertThrows(RefusedException.class, () -> checked.assertAll(List.of(
+                new Draft(checkedNote("one"), Optional.empty()),
+                new Draft(checkedNote("two"), Optional.empty()),
+                new Draft(bad, Optional.empty()),
+                new Draft(bad, Optional.empty()))));
+
+        assertEquals(OptionalInt.of(2), e.draft());
+        assertEquals(1, e.refusals().size());
+        assertEquals(2, e.refusals().getFirst().tupleIndex());
+        assertTrue(e.getMessage().startsWith("refused: draft 2:"), e.getMessage());
+        assertTrue(e.getMessage().contains("\n  tuple 2: "), e.getMessage());
+        assertEquals(before, engine.lastPosition());
+    }
+
+    @Test
+    void aSingleAssertRefusalNamesNoDraft() {
+        startChecked();
+        List<khora.event.Tuple> bad = new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .set("_:n", "colour", new Text("red")).build();
+
+        RefusedException e = assertThrows(RefusedException.class, () -> checked.assertTuples(bad, Optional.empty()));
+
+        assertEquals(OptionalInt.empty(), e.draft());
+        assertTrue(e.getMessage().startsWith("refused:\n  tuple 2: "), e.getMessage());
+    }
+
+    @Test
+    void aDraftReferringToAnotherDraftsThingIsRefused() {
+        startChecked();
+        long before = engine.lastPosition();
+        // Before the group is emitted, a draft can name another draft's thing only by that draft's temp name.
+        List<khora.event.Tuple> other = List.of(
+                new khora.event.Tuple(new Temp("_:n"), Optional.of("body"), Optional.of(new Text("more"))));
+
+        RefusedException e = assertThrows(RefusedException.class, () -> checked.assertAll(List.of(
+                new Draft(checkedNote("one"), Optional.empty()),
+                new Draft(other, Optional.empty()))));
+
+        assertEquals(OptionalInt.of(1), e.draft());
+        assertTrue(e.refusals().getFirst().reason().contains("unknown thing"), e.getMessage());
+        assertEquals(before, engine.lastPosition());
+        List<khora.event.Tuple> together = new ArrayList<>(checkedNote("one"));
+        together.addAll(other);
+        assertEquals(before + 1, checked.assertAll(List.of(new Draft(together, Optional.empty()))).getFirst().position(),
+                "within one draft it works as before");
+    }
+
+    @Test
+    void assertAllAddsTheDefaultScope() {
+        startChecked();
+        List<khora.event.Tuple> scoped = new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass())))
+                .set("_:n", "member_of", new Ref(new Id(Core.CORE_SCOPE))).build();
+
+        List<Receipt> receipts = checked.assertAll(List.of(
+                new Draft(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(noteClass()))).build(),
+                        Optional.empty()),
+                new Draft(scoped, Optional.empty())));
+
+        Assert first = (Assert) log.readFrom(receipts.get(0).position()).getFirst().event().body().action();
+        assertEquals(3, first.tuples().size());
+        khora.event.Tuple scope = first.tuples().getLast();
+        assertEquals(Optional.of("member_of"), scope.attribute());
+        assertEquals(Optional.of(new Ref(new Id(Core.CORE_SCOPE))), scope.value());
+        Assert second = (Assert) log.readFrom(receipts.get(1).position()).getFirst().event().body().action();
+        assertEquals(3, second.tuples().size());
     }
 }

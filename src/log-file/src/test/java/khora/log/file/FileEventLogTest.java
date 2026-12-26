@@ -316,6 +316,93 @@ class FileEventLogTest {
         assertEquals(-1, none.endOfLastLine());
     }
 
+    @Test
+    void appendAllWritesConsecutiveLines() throws IOException {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog log = new FileEventLog(file);
+        Event a = event();
+        log.append(a);
+        Event b = event();
+        Event c = event();
+        Event d = event();
+
+        assertEquals(2, log.appendAll(List.of(b, c, d)));
+
+        assertEquals(4, log.lastPosition());
+        assertEquals(4, Files.readAllLines(file, StandardCharsets.UTF_8).size());
+        assertEquals(
+                List.of(new LoggedEvent(1, a), new LoggedEvent(2, b), new LoggedEvent(3, c), new LoggedEvent(4, d)),
+                new FileEventLog(file).readFrom(1));
+        assertEquals(5, log.append(event()));
+    }
+
+    @Test
+    void appendAllForcesOnce() {
+        FileEventLog log = new FileEventLog(dir.resolve("events.jsonl"));
+        log.append(event());
+        long before = log.forces();
+        long counted = log.bytesReadForCounting();
+
+        log.appendAll(List.of(event(), event(), event(), event(), event()));
+
+        assertEquals(before + 1, log.forces());
+        assertEquals(counted, log.bytesReadForCounting(), "the cache stays right after a group write");
+    }
+
+    @Test
+    void appendAllOfNothingWritesNothing() throws IOException {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog log = new FileEventLog(file);
+        log.append(event());
+        byte[] before = Files.readAllBytes(file);
+        long forces = log.forces();
+
+        assertEquals(2, log.appendAll(List.of()));
+
+        assertArrayEquals(before, Files.readAllBytes(file));
+        assertEquals(forces, log.forces());
+        assertEquals(1, log.lastPosition());
+    }
+
+    @Test
+    void appendAllAfterAnotherInstanceAppended() {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog first = new FileEventLog(file);
+        FileEventLog second = new FileEventLog(file);
+        Event a = event();
+        Event b = event();
+        Event c = event();
+        Event d = event();
+        Event e = event();
+
+        assertEquals(1, first.append(a));
+        assertEquals(2, second.appendAll(List.of(b, c)));
+        assertEquals(4, first.appendAll(List.of(d, e)));
+
+        List<LoggedEvent> all = List.of(new LoggedEvent(1, a), new LoggedEvent(2, b), new LoggedEvent(3, c),
+                new LoggedEvent(4, d), new LoggedEvent(5, e));
+        assertEquals(all, first.readFrom(1));
+        assertEquals(all, second.readFrom(1));
+        assertEquals(6, second.append(event()));
+    }
+
+    @Test
+    void appendAllAfterCutOffLastLineIsRefusedAndLeavesTheFileAlone() throws IOException {
+        Path file = dir.resolve("events.jsonl");
+        FileEventLog log = new FileEventLog(file);
+        log.append(event());
+        String full = "{\"v\":2,\"event\":" + EventJson.write(event()) + "}";
+        Files.writeString(file, full.substring(0, full.length() / 2), StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.APPEND);
+        byte[] before = Files.readAllBytes(file);
+
+        LogFormatException e = assertThrows(LogFormatException.class, () -> log.appendAll(List.of(event(), event())));
+
+        assertTrue(e.getMessage().contains("line 2"), e.getMessage());
+        assertTrue(e.getMessage().contains("cut off"), e.getMessage());
+        assertArrayEquals(before, Files.readAllBytes(file));
+    }
+
     private static Tuple number(String temp, String digits) {
         return new Tuple(
                 new Identity.Temp(temp), Optional.of("amount"), Optional.of(new Value.Number(new BigDecimal(digits))));

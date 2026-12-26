@@ -27,8 +27,8 @@ import khora.event.EventJson;
  * stored in the line.
  *
  * <p>Several processes may use the same file. Appends hold an exclusive lock on the file, write one
- * line and force it to disk. Reads hold a shared lock, so they never see half of a line being
- * written.
+ * line (or, for {@link #appendAll}, all the group's lines in one write) and force it to disk. Reads
+ * hold a shared lock, so they never see half of a line being written.
  *
  * <p>Each instance remembers how far it has counted: {@code knownBytes}, the offset just after the
  * last newline it has seen, and {@code knownLines}, the number of lines up to there. Under the lock
@@ -60,6 +60,9 @@ public final class FileEventLog implements EventLog {
     /** Bytes read to count lines past {@code knownBytes}; a test seam, see {@link #bytesReadForCounting()}. */
     private long bytesReadForCounting;
 
+    /** Times this instance has forced the file to disk; a test seam, see {@link #forces()}. */
+    private long forces;
+
     /** Opens the log at {@code file}, creating its parent folders and the file when missing. */
     public FileEventLog(Path file) {
         this.file = file;
@@ -75,11 +78,33 @@ public final class FileEventLog implements EventLog {
 
     @Override
     public synchronized long append(Event e) {
-        byte[] line = ("{\"v\":" + VERSION + ",\"event\":" + EventJson.write(e) + "}\n")
-                .getBytes(StandardCharsets.UTF_8);
+        return write(line(e), 1);
+    }
+
+    /**
+     * Appends the events under one exclusive lock, with one write of all their lines and one force.
+     * An empty list writes nothing and returns {@code lastPosition() + 1}.
+     */
+    @Override
+    public synchronized long appendAll(List<Event> events) {
+        if (events.isEmpty()) {
+            return lastPosition() + 1;
+        }
+        ByteArrayOutputStream lines = new ByteArrayOutputStream();
+        for (Event e : events) {
+            lines.writeBytes(line(e));
+        }
+        return write(lines.toByteArray(), events.size());
+    }
+
+    private static byte[] line(Event e) {
+        return ("{\"v\":" + VERSION + ",\"event\":" + EventJson.write(e) + "}\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private long write(byte[] bytes, long count) {
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
                 FileLock lock = channel.lock()) {
-            return writeLines(channel, line, 1);
+            return writeLines(channel, bytes, count);
         } catch (IOException ex) {
             throw new UncheckedIOException("cannot append to event log " + file, ex);
         }
@@ -102,6 +127,7 @@ public final class FileEventLog implements EventLog {
             at += channel.write(buffer, at);
         }
         channel.force(true);
+        forces++;
         long first = knownLines + 1;
         knownBytes = at;
         knownLines += count;
@@ -227,6 +253,11 @@ public final class FileEventLog implements EventLog {
      */
     synchronized long bytesReadForCounting() {
         return bytesReadForCounting;
+    }
+
+    /** Test seam: the times this instance has forced the file to disk, once per append or group. */
+    synchronized long forces() {
+        return forces;
     }
 
     private static String decode(ByteArrayOutputStream line) {
