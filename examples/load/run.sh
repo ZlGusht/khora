@@ -17,7 +17,7 @@ RESULTS="$PWD/examples/load/build/results.md"
 ./gradlew -q :cli:installDist :examples:load:installDist || exit 1
 
 rm -rf "$WORK"
-JAVA_OPTS=-Xmx8g "$BENCH" --sizes "$SIZES" --limit-minutes "$LIMIT" --batch "${BATCH:-1000}" --work "$WORK" --out "$RESULTS" || exit 1
+JAVA_OPTS=-Xmx8g "$BENCH" --sizes "$SIZES" --limit-minutes "$LIMIT" --batch "${BATCH:-1000}" --single-size 10000 --work "$WORK" --out "$RESULTS" || exit 1
 
 export KHORA_ACTOR=Ic
 {

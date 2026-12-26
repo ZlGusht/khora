@@ -51,13 +51,13 @@ class BenchTest {
     }
 
     @Test
-    void theTenThousandSizeReportsBothWriteRates() throws Exception {
+    void theSingleSizeReportsBothWriteRates() throws Exception {
         Path results = tmp.resolve("r.md");
-        Bench.run(List.of(10_000), Duration.ofMinutes(5), tmp, results, new PrintStream(new ByteArrayOutputStream()), 1000);
+        Bench.run(List.of(200), Duration.ofMinutes(5), tmp, results, new PrintStream(new ByteArrayOutputStream()), 100, 200);
         List<String> lines = Files.readAllLines(results);
-        assertTrue(Files.exists(tmp.resolve("10000-single/events.jsonl")));
-        assertTrue(lines.stream().anyMatch(l -> l.startsWith("| 1000 | 10000 |")), lines.toString());
-        assertTrue(lines.stream().anyMatch(l -> l.startsWith("| 1 | 10000 |")), lines.toString());
+        assertTrue(Files.exists(tmp.resolve("200-single/events.jsonl")));
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("| 100 | 200 |")), lines.toString());
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("| 1 | 200 |")), lines.toString());
     }
 
     @Test
