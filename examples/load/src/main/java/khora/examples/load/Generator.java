@@ -8,7 +8,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import khora.engine.Delivery;
 import khora.engine.Engine;
+import khora.engine.LoggedEvent;
+import khora.engine.Surface;
+import khora.event.Action;
 import khora.event.Actor;
 import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
@@ -67,8 +71,27 @@ public final class Generator {
     private int workouts;
     private String latestMeal;
 
+    /** Counts the statement tuples of every assert it is delivered. */
+    private static final class StatementCounter implements Surface {
+        long statements;
+
+        @Override
+        public void receive(LoggedEvent e, Delivery d) {
+            if (e.event().body().action() instanceof Action.Assert a) {
+                for (Tuple t : a.tuples()) {
+                    if (t.attribute().isPresent()) {
+                        statements++;
+                    }
+                }
+            }
+        }
+    }
+
+    private final StatementCounter counted = new StatementCounter();
+
     private Generator(Graph graph, GraphSurface surface, Khora nutrition, Khora fitness, Khora sleep,
-            Khora workshop, Graph g) {
+            Khora workshop) {
+        Graph g = graph;
         this.graph = graph;
         this.surface = surface;
         this.nutrition = nutrition;
@@ -138,7 +161,9 @@ public final class Generator {
         Khora f = system(engine, clock, graph, surface, "fitness", "Fitness");
         Khora s = system(engine, clock, graph, surface, "sleep", "Sleep");
         Khora w = system(engine, clock, graph, surface, "workshop", "Workshop");
-        return new Generator(graph, surface, n, f, s, w, graph);
+        Generator gen = new Generator(graph, surface, n, f, s, w);
+        engine.register(gen.counted, engine.lastPosition() + 1);
+        return gen;
     }
 
     private static Khora system(Engine engine, Clock clock, Graph graph, GraphSurface surface, String name,
@@ -163,8 +188,7 @@ public final class Generator {
      */
     public Written write(int records, Duration limit) {
         long start = System.nanoTime();
-        long events = 0;
-        long statements = 0;
+        long statementsBefore = counted.statements;
         int done = 0;
         boolean stopped = false;
         while (done < records) {
@@ -173,37 +197,24 @@ public final class Generator {
                 break;
             }
             Instant at = START.plusSeconds(60L * counter);
-            Tuples t = switch (ORDER.charAt(counter % ORDER.length())) {
-                case 'S' -> night(at);
-                case 'N' -> meal(at);
-                case 'F' -> workout(at);
-                default -> projectRecord(at);
-            };
-            List<Tuple> tuples = t.build();
-            Khora k = switch (ORDER.charAt(counter % ORDER.length())) {
-                case 'S' -> sleep;
-                case 'N' -> nutrition;
-                case 'F' -> fitness;
-                default -> workshop;
-            };
-            Receipt r = k.assertTuples(tuples, Optional.of(at));
-            if (ORDER.charAt(counter % ORDER.length()) == 'N') {
+            char kind = ORDER.charAt(counter % ORDER.length());
+            Tuples t;
+            Khora k;
+            switch (kind) {
+                case 'S' -> { t = night(at); k = sleep; }
+                case 'N' -> { t = meal(at); k = nutrition; }
+                case 'F' -> { t = workout(at); k = fitness; }
+                default -> { t = projectRecord(at); k = workshop; }
+            }
+            Receipt r = k.assertTuples(t.build(), Optional.of(at));
+            if (kind == 'N') {
                 latestMeal = r.id() + "/0";
             }
-            long creates = 0;
-            for (Tuple x : tuples) {
-                if (x.attribute().isPresent()) {
-                    statements++;
-                } else {
-                    creates++;
-                }
-            }
-            statements += creates; // the checked system adds one member_of per created thing
-            events++;
             counter++;
             done++;
         }
-        return new Written(done, events, statements, stopped, Duration.ofNanos(System.nanoTime() - start));
+        return new Written(done, done, counted.statements - statementsBefore, stopped,
+                Duration.ofNanos(System.nanoTime() - start));
     }
 
     private Tuples meal(Instant at) {
