@@ -349,8 +349,8 @@ public final class Bench {
                 .append("`Result.of(answer, graph)` on the replayed graph: the in-memory query and the rebuild of ")
                 .append("the result, no log involved.\n");
         md.append("- queries, through the log ms: median of ").append(RUNS).append(" runs through a checked ")
-                .append("Khora handle, so each run appends a Read and an Answer to the file log; that append reads ")
-                .append("the whole file and fsyncs, so at large sizes this time is mostly append cost. The log's ")
+                .append("Khora handle, so each run appends a Read and an Answer to the file log (one fsync each), ")
+                .append("measured with the faster log, which appends without reading the file. The log's ")
                 .append("size, events and statements were measured before the queries.\n");
         md.append("- heap: used heap after `System.gc()` right after the replay.\n");
         md.append("- events: lines of the log, ontology loads included; statements: attribute tuples of the ")

@@ -3,6 +3,7 @@
 #   bash examples/load/run.sh                    sizes 10000,100000,1000000, 15 minutes write limit per size
 #   bash examples/load/run.sh 1000,2000 1        sizes and the limit in minutes, e.g. for a quick check
 # BATCH=n sets the records per group (default 1000).
+# BENCH_XMX sets the bench's heap (default 16g): the 1000000 size needs well over 8g. The CLI keeps its default heap.
 # Results: examples/load/build/results.md (not committed). Works from any directory.
 set -u
 cd "$(dirname "$0")/../.."
@@ -17,7 +18,7 @@ RESULTS="$PWD/examples/load/build/results.md"
 ./gradlew -q :cli:installDist :examples:load:installDist || exit 1
 
 rm -rf "$WORK"
-JAVA_OPTS=-Xmx8g "$BENCH" --sizes "$SIZES" --limit-minutes "$LIMIT" --batch "${BATCH:-1000}" --single-size 10000 --work "$WORK" --out "$RESULTS" || exit 1
+JAVA_OPTS="-Xmx${BENCH_XMX:-16g}" "$BENCH" --sizes "$SIZES" --limit-minutes "$LIMIT" --batch "${BATCH:-1000}" --single-size 10000 --work "$WORK" --out "$RESULTS" || exit 1
 
 export KHORA_ACTOR=Ic
 {

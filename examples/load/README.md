@@ -48,5 +48,9 @@ Two things differ from batch 1:
     bash examples/load/run.sh                   # the full sizes, about an hour or more
     bash examples/load/run.sh 1000,2000 1      # sizes, then the write limit in minutes: a quick check
 
-It works from any directory, builds the CLI and the bench itself and runs the bench with `-Xmx8g`.
+It works from any directory, builds the CLI and the bench itself and runs the bench with the heap
+`BENCH_XMX` gives, `16g` by default (for example `BENCH_XMX=12g bash examples/load/run.sh`). The 1000000 size at
+batch 1000 needs well over 8 GB: the graph alone is about 8 GB, and the replay peaks higher. The CLI runs with its
+default heap; when it fails at a size, the CLI start table records its exit code and the first stderr line. That
+is a finding about the CLI, not a failure of the bench.
 The result is `examples/load/build/results.md`. Results are not committed; copy them where they are kept.
