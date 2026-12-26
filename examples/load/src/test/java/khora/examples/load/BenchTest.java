@@ -108,6 +108,7 @@ class BenchTest {
     @Test
     void allRoutesCountsTheCatalogAndOwnRoutes() throws Exception {
         List<List<String>> rows = mountainQueryRows(240);
+        // safe: only an own route's tuple has this attribute; the ontology load writes "from_track" as a label text and an identity, not as an attribute
         long own = Files.readAllLines(tmp.resolve("240/written.jsonl")).stream()
                 .filter(l -> l.contains("\"attribute\":\"from_track\"")).count();
         assertTrue(own > 0, "own routes in the log");
@@ -121,5 +122,23 @@ class BenchTest {
         List<String> mtb = rows.stream().filter(q -> q.get(1).equals("all MTB routes (downhill included)")).findFirst()
                 .orElseThrow();
         assertTrue(Long.parseLong(mtb.get(4)) >= 20, mtb.toString());
+    }
+
+    @Test
+    void trackPointsPerTrackFollowTheFlag() throws Exception {
+        Path results = tmp.resolve("r.md");
+        assertEquals(0, Bench.run(List.of(240), Duration.ofMinutes(1), tmp, results,
+                new PrintStream(new ByteArrayOutputStream()), 1, 10_000, 3));
+        List<String> lines = Files.readAllLines(tmp.resolve("240/written.jsonl"));
+        long tracks = lines.stream().filter(l -> l.contains("\"attribute\":\"tracked_by\"")).count();
+        long points = lines.stream().filter(l -> l.contains("\"attribute\":\"in_track\"")).mapToLong(l -> {
+            long n = 0;
+            for (int i = l.indexOf("\"attribute\":\"in_track\""); i >= 0; i = l.indexOf("\"attribute\":\"in_track\"", i + 1)) {
+                n++;
+            }
+            return n;
+        }).sum();
+        assertTrue(tracks > 0);
+        assertEquals(3 * tracks, points);
     }
 }

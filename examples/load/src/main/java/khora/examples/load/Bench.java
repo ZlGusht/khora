@@ -241,7 +241,8 @@ public final class Bench {
             }
         }
         String outingNote = outingResult.things().size() + " outings, " + afterNight
-                + " with after_night, " + expandedNights + " of those expanded to a Night of Sleep";
+                + " with after_night, " + expandedNights + " of those expanded to a Night of Sleep"
+                + (afterNight == 0 ? " (the first group's outings have no earlier night)" : "");
         String sessionNote;
         try {
             sessionNote = "resolved to " + graph.classNamed("Session").orElse("(none)");

@@ -13,8 +13,8 @@ Fitness and Sleep both have a class `Session`, on purpose. Records are written t
 Mountains is a catalog (5 mountains, 6 platforms, 5 bikes, vehicles, backpacks and items, 40 routes) plus one
 Outing per record on a random catalog route. Every second outing is tracked: a Track and `--track-points N`
 TrackPoints (default 20) go in its draft, and every tenth tracked outing also creates an own Route
-(`from_track`) in the same draft. `after_night` falls on the same outings as the tracking, so the outings that
-have a track are the ones that point to a Night.
+(`from_track`) in the same draft. `after_night` falls on the same outings as the tracking from the second group on; in the first group
+no outing gets one (see "Groups"), though every second one is tracked.
 
 The generator keeps these rules; the system does not enforce them (the ontology has no such constraints):
 
@@ -71,7 +71,8 @@ Two things differ from batch 1:
   `occurred` instant still is (one minute per record), so compare records by it.
 - A draft cannot refer to a thing created by another draft of the same group, so `after_meal` points to the
   latest meal of an earlier group, and a workout of the first group gets none. Every second workout still tries
-  to get one.
+  to get one. The same holds for `after_night` on outings: with `--batch 1000`, size 1000 is one group, so it
+  shows 0 outings with `after_night` while every second outing is tracked.
 
 ## Run
 
