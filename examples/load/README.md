@@ -12,7 +12,7 @@ a fixed order, with seed 42.
 
 Per size (default 10 000, 100 000 and 1 000 000 records, each on a fresh log):
 
-- write time and records per second, with a write limit per size (default 15 minutes); a size that hits it
+- write time and records per second, writing in groups (see "Groups" below), with a write limit per size (default 15 minutes); a size that hits it
   stops, says so in the table, and the rest is measured on what was written. Every table and finding then
   labels that size "N (stopped: M written)", with M the records really written;
 - start: opening the log and replaying it into a fresh graph, in process (once);
@@ -26,6 +26,22 @@ Right after writing, and before any query, `Bench` copies each size's log to `bu
 (the queries append a Read and an Answer to `events.jsonl` and grow it, so that file is not the log the Sizes
 table describes). `run.sh` times the installed CLI on `written.jsonl`, the log exactly as written, and appends the CLI column and the CLI findings (including what `khora query --type Session` prints) to
 `results.md`.
+
+## Groups
+
+`--batch N` (default 1000; `BATCH=n bash run.sh` sets it) writes N records per group through
+`Khora.assertAll`, one call per domain per group, instead of one assert per record. `--batch 1` is the old
+one-assert-per-record write. For the 10000 size the bench also writes 10000 records with batch 1 on a separate
+log (`<work>/10000-single/events.jsonl`) and the Write rates table shows both rates.
+
+Two things differ from batch 1:
+
+- A group is split by domain (each domain's records in their order) and the domains are written in the order
+  Sleep, Nutrition, Fitness, Workshop. Inside a group the log order is therefore not the record order; the
+  `occurred` instant still is (one minute per record), so compare records by it.
+- A draft cannot refer to a thing created by another draft of the same group, so `after_meal` points to the
+  latest meal of an earlier group, and a workout of the first group gets none. Every second workout still tries
+  to get one.
 
 ## Run
 

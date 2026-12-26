@@ -186,6 +186,101 @@ class GeneratorTest {
         assertEquals(4, after);
     }
 
+    /** The records of a log in record order (by occurred instant), whatever order a group put them in. */
+    private static List<LoggedEvent> inRecordOrder(Path log) {
+        return records(log).stream().sorted(java.util.Comparator.comparing(e -> e.event().occurred().orElseThrow()))
+                .toList();
+    }
+
+    private static int index(LoggedEvent e) {
+        return (int) (java.time.Duration.between(Instant.parse("2026-01-01T00:00:00Z"), e.event().occurred().orElseThrow())
+                .toSeconds() / 60);
+    }
+
+    @Test
+    void batchedWriteMatchesTheMix() {
+        Path one = dir.resolve("one.jsonl");
+        Path grouped = dir.resolve("grouped.jsonl");
+        Generator.open(ROOT, one, CLOCK).write(2000, Duration.ofMinutes(1), 1);
+        Generator.Written w = Generator.open(ROOT, grouped, CLOCK).write(2000, Duration.ofMinutes(1), 500);
+        assertEquals(2000, w.records());
+        assertEquals(2000, w.events());
+        assertFalse(w.stoppedAtLimit());
+        assertTrue(w.statements() > 0);
+        StringBuilder a = new StringBuilder();
+        records(one).forEach(e -> a.append(kind(e)));
+        StringBuilder b = new StringBuilder();
+        List<LoggedEvent> ordered = inRecordOrder(grouped);
+        assertEquals(2000, ordered.size());
+        for (int i = 0; i < ordered.size(); i++) {
+            assertEquals(i, index(ordered.get(i)));
+            b.append(kind(ordered.get(i)));
+        }
+        assertEquals(a.toString(), b.toString());
+    }
+
+    @Test
+    void batchedAfterMealPointsToAnEarlierGroup() {
+        Path log = dir.resolve("a.jsonl");
+        Generator.open(ROOT, log, CLOCK).write(2000, Duration.ofMinutes(1), 500);
+        List<LoggedEvent> ordered = inRecordOrder(log);
+        java.util.Map<String, Integer> mealIndex = new java.util.HashMap<>();
+        for (LoggedEvent e : ordered) {
+            if (kind(e) == 'N') {
+                mealIndex.put(e.event().id() + "/0", index(e));
+            }
+        }
+        int workouts = 0;
+        int after = 0;
+        for (LoggedEvent e : ordered) {
+            if (kind(e) != 'F') {
+                continue;
+            }
+            workouts++;
+            int group = index(e) / 500;
+            List<Tuple> refs = tuples(e).stream().filter(t -> t.attribute().equals(Optional.of("after_meal")))
+                    .toList();
+            if (workouts % 2 != 0 || group == 0) {
+                assertEquals(0, refs.size(), "workout " + workouts);
+                continue;
+            }
+            assertEquals(1, refs.size(), "workout " + workouts);
+            Value.Ref ref = (Value.Ref) refs.get(0).value().orElseThrow();
+            int meal = mealIndex.get(((Identity.Id) ref.target()).value());
+            assertTrue(meal < group * 500, "meal " + meal + " of workout in group " + group);
+            assertTrue(meal >= (group - 1) * 500);
+            int latest = mealIndex.values().stream().filter(i -> i < group * 500).max(Integer::compare).orElseThrow();
+            assertEquals(latest, meal);
+            after++;
+        }
+        assertTrue(after > 100, "after " + after);
+    }
+
+    @Test
+    void batchedIsDeterministic() throws Exception {
+        Path a = dir.resolve("a.jsonl");
+        Path b = dir.resolve("b.jsonl");
+        Generator.open(ROOT, a, CLOCK).write(700, Duration.ofMinutes(1), 300);
+        Generator.open(ROOT, b, CLOCK).write(700, Duration.ofMinutes(1), 300);
+        assertEquals(lines(a), lines(b));
+    }
+
+    @Test
+    void batchOneIsTheTwoArgumentWrite() throws Exception {
+        Path a = dir.resolve("a.jsonl");
+        Path b = dir.resolve("b.jsonl");
+        Generator.open(ROOT, a, CLOCK).write(50, Duration.ofMinutes(1));
+        Generator.open(ROOT, b, CLOCK).write(50, Duration.ofMinutes(1), 1);
+        assertEquals(lines(a), lines(b));
+    }
+
+    @Test
+    void aBatchedWriteStopsAtTheLimitBeforeAGroup() {
+        Generator.Written w = Generator.open(ROOT, dir.resolve("a.jsonl"), CLOCK).write(10, Duration.ZERO, 5);
+        assertEquals(0, w.records());
+        assertTrue(w.stoppedAtLimit());
+    }
+
     @Test
     void stopsAtTheLimit() {
         Generator gen = Generator.open(ROOT, dir.resolve("a.jsonl"), CLOCK);

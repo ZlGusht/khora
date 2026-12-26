@@ -38,27 +38,44 @@ public final class Bench {
 
     private static final Instant DAY_START = Instant.parse("2026-01-01T00:00:00Z");
     private static final int RUNS = 5;
+    private static final int DEFAULT_BATCH = 1000;
+    private static final int SINGLE_SIZE = 10_000;
 
     private Bench() {}
 
     /** What one size measured; {@code failure} is empty when the size finished. */
     private record Sized(int size, Optional<String> failure, int written, boolean stoppedAtLimit, Duration writeTook,
             long bytes, long events, long statements, Duration start, long heapBytes, List<QueryRow> queries,
-            String sessionNote, String workoutNote) {}
+            String sessionNote, String workoutNote, int batch, Optional<Single> single) {
+        Sized withSingle(Single s) {
+            return new Sized(size, failure, written, stoppedAtLimit, writeTook, bytes, events, statements, start,
+                    heapBytes, queries, sessionNote, workoutNote, batch, Optional.of(s));
+        }
+    }
+
+    /** The same size written once more with batch 1, on its own log: how many records and how long. */
+    private record Single(int written, boolean stoppedAtLimit, Duration took) {}
 
     private record QueryRow(String name, long graphNanos, long medianNanos, int things, long answerBytes, long resultBytes) {}
 
     /**
-     * Runs every size and writes the results to {@code results}.
+     * Runs every size with batch 1 and writes the results to {@code results}; {@code main} defaults to batch 1000.
      *
      * @return 0, or 1 when no size finished
      */
     public static int run(List<Integer> sizes, Duration limit, Path workDir, Path results, PrintStream out) {
+        return run(sizes, limit, workDir, results, out, 1);
+    }
+
+    /** As above, writing each size in groups of {@code batch} records; the 10 000 size is also written with batch 1. */
+    public static int run(List<Integer> sizes, Duration limit, Path workDir, Path results, PrintStream out,
+            int batch) {
         Path root = repoRoot();
         List<Sized> done = new ArrayList<>();
         for (int size : sizes) {
             out.println("size " + size + " ...");
-            Sized s = one(root, size, limit, workDir.resolve(Integer.toString(size)).resolve("events.jsonl"), out);
+            Sized s = one(root, size, limit, batch,
+                    workDir.resolve(Integer.toString(size)).resolve("events.jsonl"), out);
             done.add(s);
             out.println("size " + size + ": " + s.failure().orElse(s.written() + " records"));
             write(results, done, limit);
@@ -68,13 +85,13 @@ public final class Bench {
         return done.stream().anyMatch(s -> s.failure().isEmpty()) ? 0 : 1;
     }
 
-    private static Sized one(Path root, int size, Duration limit, Path log, PrintStream out) {
+    private static Sized one(Path root, int size, Duration limit, int batch, Path log, PrintStream out) {
         String stage = "while writing";
         int written = -1;
         try {
             Files.createDirectories(log.getParent());
             Files.deleteIfExists(log);
-            Generator.Written w = write(root, log, size, limit);
+            Generator.Written w = write(root, log, size, limit, batch);
             written = w.records();
             // the log exactly as written, before any query appends to it: run.sh times the CLI on this copy
             Files.copy(log, log.resolveSibling("written.jsonl"), StandardCopyOption.REPLACE_EXISTING);
@@ -82,7 +99,16 @@ public final class Bench {
             stage = "while measuring";
             long bytes = Files.size(log);
             long events = lines(log);
-            Sized sized = measure(size, log, w, bytes, events);
+            Sized sized = measure(size, log, w, bytes, events, batch);
+            if (size == SINGLE_SIZE) {
+                stage = "while writing with batch 1";
+                Path singleLog = log.getParent().resolveSibling(size + "-single").resolve("events.jsonl");
+                Files.createDirectories(singleLog.getParent());
+                Files.deleteIfExists(singleLog);
+                Generator.Written s1 = write(root, singleLog, size, limit, 1);
+                out.println("  batch 1: written " + s1.records() + " in " + s1.took().toMillis() + " ms");
+                sized = sized.withSingle(new Single(s1.records(), s1.stoppedAtLimit(), s1.took()));
+            }
             Files.writeString(log.resolveSibling("label.txt"), label(sized) + "\n");
             return sized;
         } catch (OutOfMemoryError e) {
@@ -100,16 +126,16 @@ public final class Bench {
 
     private static Sized failed(int size, String why) {
         return new Sized(size, Optional.of(why), 0, false, Duration.ZERO, 0, 0, 0, Duration.ZERO, 0, List.of(), "",
-                "");
+                "", 0, Optional.empty());
     }
 
     /** Written in its own frame so the generator and its graph are unreachable afterwards. */
-    private static Generator.Written write(Path root, Path log, int size, Duration limit) {
+    private static Generator.Written write(Path root, Path log, int size, Duration limit, int batch) {
         Generator gen = Generator.open(root, log, Clock.systemUTC());
-        return gen.write(size, limit);
+        return gen.write(size, limit, batch);
     }
 
-    private static Sized measure(int size, Path log, Generator.Written w, long bytes, long events) {
+    private static Sized measure(int size, Path log, Generator.Written w, long bytes, long events, int batch) {
         Clock clock = Clock.systemUTC();
         long t0 = System.nanoTime();
         FileEventLog file = new FileEventLog(log);
@@ -168,7 +194,7 @@ public final class Bench {
             sessionNote = "refused: " + e.getMessage();
         }
         return new Sized(size, Optional.empty(), w.records(), w.stoppedAtLimit(), w.took(), bytes, events,
-                w.statements(), start, heap, rows, sessionNote, workoutNote);
+                w.statements(), start, heap, rows, sessionNote, workoutNote, batch, Optional.empty());
     }
 
     private static Query plain(String classId, String scope) {
@@ -253,6 +279,25 @@ public final class Bench {
                     s.written(), secs, secs > 0 ? s.written() / secs : 0, s.bytes() / 1e6, s.events(),
                     s.statements(), s.start().toNanos() / 1e9, s.heapBytes() / 1e6));
         }
+        md.append("\n## Write rates\n\n");
+        md.append("Records per second writing the same size on a fresh log, in groups of `batch` records (one ")
+                .append("`assertAll` per domain per group) and, for the 10000 size only, one assert per record ")
+                .append("(batch 1, on `<work>/10000-single/events.jsonl`).\n\n");
+        md.append("| batch | size | records written | write s | records/s |\n|---|---|---|---|---|\n");
+        for (Sized s : done) {
+            if (s.failure().isPresent()) {
+                continue;
+            }
+            double secs = s.writeTook().toNanos() / 1e9;
+            md.append(String.format(Locale.ROOT, "| %d | %s | %d | %.1f | %.0f |%n", s.batch(), label(s), s.written(),
+                    secs, secs > 0 ? s.written() / secs : 0));
+            if (s.single().isPresent()) {
+                Single one = s.single().get();
+                double oneSecs = one.took().toNanos() / 1e9;
+                md.append(String.format(Locale.ROOT, "| 1 | %s | %d | %.1f | %.0f |%n", label(s), one.written(),
+                        oneSecs, oneSecs > 0 ? one.written() / oneSecs : 0));
+            }
+        }
         md.append("\n## Queries\n\n");
         md.append("A size shown as \"N (stopped: M written)\" hit the write limit: everything in its rows was ")
                 .append("measured on M records, not N.\n\n");
@@ -267,10 +312,10 @@ public final class Bench {
             }
         }
         md.append("\n## How the times were measured\n\n");
-        md.append("- write: wall time of the asserts through four checked `Khora.forSystem` handles into a ")
+        md.append("- write: wall time of the asserts (groups of `--batch` records, one `assertAll` per domain per group) through four checked `Khora.forSystem` handles into a ")
                 .append("`FileEventLog`, after the ontologies and the 10 exercises and 5 materials were loaded; ")
                 .append("the limit is ").append(limit.toSeconds() % 60 == 0 ? limit.toMinutes() + " minute(s)" : limit.toSeconds() + " seconds")
-                .append(" per size, checked before each record.\n");
+                .append(" per size, checked before each group.\n");
         md.append("- start: in process, once per size: open the log, a fresh Engine, Graph and GraphSurface, ")
                 .append("replay from position 1.\n");
         md.append("- queries, graph ms: median of ").append(RUNS).append(" runs of `graph.answer(q, 0)` plus ")
@@ -287,8 +332,7 @@ public final class Bench {
                 .append("the write, before any query appended to it.\n");
         md.append("\n## Findings\n\n");
         int n = 1;
-        md.append(n++).append(". `FileEventLog.append` reads the whole file and fsyncs on every append, so ")
-                .append("writing slows as the log grows. Measured: ");
+        md.append(n++).append(". Write rate by size (see Write rates for batch 1 at 10000). Measured: ");
         for (Sized s : done) {
             if (s.failure().isEmpty() && s.writeTook().toNanos() > 0) {
                 md.append(String.format(Locale.ROOT, "%d records at %.0f records/s, ", s.written(),
@@ -337,10 +381,11 @@ public final class Bench {
         return p;
     }
 
-    /** {@code --sizes 10000,100000 --limit-minutes 15 --work DIR --out FILE}. */
+    /** {@code --sizes 10000,100000 --limit-minutes 15 --batch 1000 --work DIR --out FILE}. */
     public static void main(String[] args) {
         List<Integer> sizes = List.of(10_000, 100_000, 1_000_000);
         double minutes = 15;
+        int batch = DEFAULT_BATCH;
         Path root = repoRoot();
         Path work = root.resolve("examples/load/build/work");
         Path out = root.resolve("examples/load/build/results.md");
@@ -348,6 +393,7 @@ public final class Bench {
             String v = args[i + 1];
             switch (args[i]) {
                 case "--sizes" -> sizes = Arrays.stream(v.split(",")).map(String::trim).map(Integer::parseInt).toList();
+                case "--batch" -> batch = Integer.parseInt(v);
                 case "--limit-minutes" -> minutes = Double.parseDouble(v);
                 case "--work" -> work = Path.of(v).toAbsolutePath();
                 case "--out" -> out = Path.of(v).toAbsolutePath();
@@ -357,6 +403,6 @@ public final class Bench {
                 }
             }
         }
-        System.exit(run(sizes, Duration.ofMillis((long) (minutes * 60_000)), work, out, System.out));
+        System.exit(run(sizes, Duration.ofMillis((long) (minutes * 60_000)), work, out, System.out, batch));
     }
 }

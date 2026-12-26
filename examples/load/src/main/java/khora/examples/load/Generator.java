@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
@@ -26,6 +27,7 @@ import khora.graph.Graph;
 import khora.graph.GraphSurface;
 import khora.log.file.FileEventLog;
 import khora.ontology.CoreOntologySurface;
+import khora.sdk.Draft;
 import khora.sdk.Khora;
 import khora.sdk.Receipt;
 import khora.sdk.Tuples;
@@ -33,7 +35,7 @@ import khora.sdk.Tuples;
 /**
  * Writes a deterministic mix of records through four checked systems into a file log: per ten
  * records Sleep, Nutrition, Sleep, Fitness, Sleep, Nutrition, Sleep, Fitness, Sleep, Workshop.
- * One record is one assert. The graph is never queried while writing.
+ * One record is one assert, or with a batch above 1 one draft of an {@code assertAll} group. The graph is never queried while writing.
  */
 public final class Generator {
 
@@ -182,11 +184,26 @@ public final class Generator {
         return surface;
     }
 
+    /** Writes up to {@code records} more records, one assert each: {@link #write(int, Duration, int)} with batch 1. */
+    public Written write(int records, Duration limit) {
+        return write(records, limit, 1);
+    }
+
     /**
      * Writes up to {@code records} more records, stopping early when {@code limit} of wall time is
-     * used up (checked before each record). The counter and the latest meal carry over between calls.
+     * used up (checked before each record, or before each group when {@code batch > 1}). The counter and the
+     * latest meal carry over between calls.
+     *
+     * <p>With {@code batch > 1} the records go in groups of up to {@code batch} through {@code assertAll}: a
+     * group is split by domain, each domain's records in order, and the four domains are called in the order
+     * Sleep, Nutrition, Fitness, Workshop. A thing made in one draft cannot be referred to by another draft of
+     * the group, so {@code after_meal} points to the latest meal of an earlier group, and a workout of the first
+     * group gets none. Within a group the log order therefore differs from the record order.
      */
-    public Written write(int records, Duration limit) {
+    public Written write(int records, Duration limit, int batch) {
+        if (batch < 1) {
+            throw new IllegalArgumentException("batch must be at least 1: " + batch);
+        }
         long start = System.nanoTime();
         long statementsBefore = counted.statements;
         int done = 0;
@@ -196,25 +213,64 @@ public final class Generator {
                 stopped = true;
                 break;
             }
-            Instant at = START.plusSeconds(60L * counter);
-            char kind = ORDER.charAt(counter % ORDER.length());
-            Tuples t;
-            Khora k;
-            switch (kind) {
-                case 'S' -> { t = night(at); k = sleep; }
-                case 'N' -> { t = meal(at); k = nutrition; }
-                case 'F' -> { t = workout(at); k = fitness; }
-                default -> { t = projectRecord(at); k = workshop; }
+            if (batch == 1) {
+                writeOne();
+                done++;
+            } else {
+                int n = Math.min(batch, records - done);
+                writeGroup(n);
+                done += n;
             }
-            Receipt r = k.assertTuples(t.build(), Optional.of(at));
-            if (kind == 'N') {
-                latestMeal = r.id() + "/0";
-            }
-            counter++;
-            done++;
         }
         return new Written(done, done, counted.statements - statementsBefore, stopped,
                 Duration.ofNanos(System.nanoTime() - start));
+    }
+
+    private void writeOne() {
+        Instant at = START.plusSeconds(60L * counter);
+        char kind = ORDER.charAt(counter % ORDER.length());
+        Tuples t;
+        Khora k;
+        switch (kind) {
+            case 'S' -> { t = night(at); k = sleep; }
+            case 'N' -> { t = meal(at); k = nutrition; }
+            case 'F' -> { t = workout(at); k = fitness; }
+            default -> { t = projectRecord(at); k = workshop; }
+        }
+        Receipt r = k.assertTuples(t.build(), Optional.of(at));
+        if (kind == 'N') {
+            latestMeal = r.id() + "/0";
+        }
+        counter++;
+    }
+
+    private void writeGroup(int n) {
+        String groupLatestMeal = latestMeal;
+        List<Draft> sleepDrafts = new ArrayList<>();
+        List<Draft> nutritionDrafts = new ArrayList<>();
+        List<Draft> fitnessDrafts = new ArrayList<>();
+        List<Draft> workshopDrafts = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Instant at = START.plusSeconds(60L * counter);
+            char kind = ORDER.charAt(counter % ORDER.length());
+            switch (kind) {
+                case 'S' -> sleepDrafts.add(new Draft(night(at).build(), Optional.of(at)));
+                case 'N' -> nutritionDrafts.add(new Draft(meal(at).build(), Optional.of(at)));
+                case 'F' -> fitnessDrafts.add(new Draft(workout(at).build(), Optional.of(at)));
+                default -> workshopDrafts.add(new Draft(projectRecord(at).build(), Optional.of(at)));
+            }
+            counter++;
+        }
+        // the workouts above read latestMeal, which is only updated here: a meal of this group is out of reach
+        sleep.assertAll(sleepDrafts);
+        List<Receipt> meals = nutrition.assertAll(nutritionDrafts);
+        fitness.assertAll(fitnessDrafts);
+        workshop.assertAll(workshopDrafts);
+        if (!meals.isEmpty()) {
+            latestMeal = meals.get(meals.size() - 1).id() + "/0";
+        } else {
+            latestMeal = groupLatestMeal;
+        }
     }
 
     private Tuples meal(Instant at) {
