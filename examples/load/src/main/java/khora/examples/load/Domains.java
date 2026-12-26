@@ -12,7 +12,7 @@ import khora.cli.Cli;
 import khora.event.Query;
 import khora.graph.Graph;
 
-/** The ontology files of the load test: the upper sample, Nutrition and the three load domains. */
+/** The ontology files of the load test: the upper sample, Nutrition and the four load domains. */
 public final class Domains {
 
     /** The ontology files in load order, relative to the repo root. */
@@ -21,7 +21,8 @@ public final class Domains {
             "examples/nutrition/ontology.json",
             "examples/load/fitness.json",
             "examples/load/sleep.json",
-            "examples/load/workshop.json");
+            "examples/load/workshop.json",
+            "examples/load/mountains.json");
 
     private Domains() {}
 

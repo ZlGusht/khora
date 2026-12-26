@@ -1,5 +1,6 @@
 package khora.examples.load;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -84,8 +85,8 @@ class DomainsTest {
     }
 
     @Test
-    void allFourDomainsLoad() {
-        for (String scope : List.of("Nutrition", "Fitness", "Sleep", "Workshop")) {
+    void allFiveDomainsLoad() {
+        for (String scope : List.of("Nutrition", "Fitness", "Sleep", "Workshop", "Mountains")) {
             assertTrue(graph.scopeNamed(scope).isPresent(), scope);
         }
     }
@@ -138,6 +139,38 @@ class DomainsTest {
                 .set("_:part", "of_material", new Ref(new khora.event.Identity.Temp("_:mat")))
                 .set("_:part", "width_mm", num(400)).set("_:part", "height_mm", num(700)).set("_:part", "cost_eur", num(12));
         workshop.assertTuples(w.build(), Optional.of(AT));
+    }
+
+    @Test
+    void mountainsLoadsInItsScope() {
+        String scope = graph.scopeNamed("Mountains").orElseThrow();
+        for (String label : List.of("Route", "HikingRoute", "TrekkingRoute", "MtbRoute", "DownhillRoute", "Mountain",
+                "Platform", "Bike", "HardtailBike", "FullSuspensionBike", "DownhillBike", "GravelBike", "EBike",
+                "Vehicle", "Suv", "Pickup", "Jeep", "Backpack", "Item", "Outing", "Track", "TrackPoint")) {
+            Domains.classIn(graph, label, scope);
+        }
+        assertSubclass("DownhillRoute", "MtbRoute");
+        assertSubclass("MtbRoute", "Route");
+        assertSubclass("DownhillBike", "FullSuspensionBike");
+        assertSubclass("FullSuspensionBike", "Bike");
+        assertSubclass("Suv", "Vehicle");
+        assertSubclass("Pickup", "Vehicle");
+        assertSubclass("Jeep", "Vehicle");
+    }
+
+    private void assertSubclass(String child, String parent) {
+        assertTrue(graph.superClassesOf(cls(child, "Mountains")).contains(cls(parent, "Mountains")),
+                child + " under " + parent);
+        assertNotEquals(cls(child, "Mountains"), cls(parent, "Mountains"));
+    }
+
+    @Test
+    void outingAfterNightRefersToSleep() {
+        String outing = cls("Outing", "Mountains");
+        String property = graph.propertiesNamed("after_night").stream()
+                .filter(p -> graph.domainOf(p).filter(outing::equals).isPresent())
+                .findFirst().orElseThrow();
+        assertEquals(cls("Night", "Sleep"), graph.rangeOf(property).orElseThrow());
     }
 
     @Test
