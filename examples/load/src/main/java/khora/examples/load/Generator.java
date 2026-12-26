@@ -1,0 +1,265 @@
+package khora.examples.load;
+
+import java.math.BigDecimal;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import khora.engine.Engine;
+import khora.event.Actor;
+import khora.event.Identity.Id;
+import khora.event.Identity.Temp;
+import khora.event.Tuple;
+import khora.event.Value;
+import khora.event.Value.InstantValue;
+import khora.event.Value.Number;
+import khora.event.Value.Ref;
+import khora.event.Value.Text;
+import khora.graph.Graph;
+import khora.graph.GraphSurface;
+import khora.log.file.FileEventLog;
+import khora.ontology.CoreOntologySurface;
+import khora.sdk.Khora;
+import khora.sdk.Receipt;
+import khora.sdk.Tuples;
+
+/**
+ * Writes a deterministic mix of records through four checked systems into a file log: per ten
+ * records Sleep, Nutrition, Sleep, Fitness, Sleep, Nutrition, Sleep, Fitness, Sleep, Workshop.
+ * One record is one assert. The graph is never queried while writing.
+ */
+public final class Generator {
+
+    /** What one {@link #write} call left in the log. */
+    public record Written(int records, long events, long statements, boolean stoppedAtLimit, Duration took) {}
+
+    private static final String ORDER = "SNSFSNSFSW";
+    private static final Instant START = Instant.parse("2026-01-01T00:00:00Z");
+    private static final String[] EXERCISES = {"Squat", "Deadlift", "Bench press", "Overhead press", "Row",
+            "Pull-up", "Lunge", "Dip", "Curl", "Plank"};
+    private static final String[] MATERIALS = {"Oak", "Pine", "Birch", "Plywood", "Walnut"};
+    private static final String[] PHASES = {"light", "deep", "rem", "awake"};
+
+    private final Graph graph;
+    private final GraphSurface surface;
+    private final Khora nutrition;
+    private final Khora fitness;
+    private final Khora sleep;
+    private final Khora workshop;
+    private final Random random = new Random(42);
+
+    private final Value meal;
+    private final Value product;
+    private final Value workout;
+    private final Value set;
+    private final Value night;
+    private final Value phase;
+    private final Value project;
+    private final Value cabinet;
+    private final Value part;
+    private final List<Value> exercises;
+    private final List<Value> materials;
+
+    private int counter;
+    private int workouts;
+    private String latestMeal;
+
+    private Generator(Graph graph, GraphSurface surface, Khora nutrition, Khora fitness, Khora sleep,
+            Khora workshop, Graph g) {
+        this.graph = graph;
+        this.surface = surface;
+        this.nutrition = nutrition;
+        this.fitness = fitness;
+        this.sleep = sleep;
+        this.workshop = workshop;
+        String ns = g.scopeNamed("Nutrition").orElseThrow();
+        String fs = g.scopeNamed("Fitness").orElseThrow();
+        String ss = g.scopeNamed("Sleep").orElseThrow();
+        String ws = g.scopeNamed("Workshop").orElseThrow();
+        meal = cls(g, "Meal", ns);
+        product = cls(g, "Product", ns);
+        workout = cls(g, "Workout", fs);
+        set = cls(g, "Set", fs);
+        night = cls(g, "Night", ss);
+        phase = cls(g, "Phase", ss);
+        project = cls(g, "Project", ws);
+        cabinet = cls(g, "Cabinet", ws);
+        part = cls(g, "Part", ws);
+
+        Tuples ex = new Tuples();
+        for (int i = 0; i < EXERCISES.length; i++) {
+            ex.create("_:e" + i).set("_:e" + i, "type", cls(g, "Exercise", fs))
+                    .set("_:e" + i, "label", new Text(EXERCISES[i]));
+        }
+        this.exercises = created(fitness.assertTuples(ex.build(), Optional.of(START)), ex.build(), EXERCISES.length, "_:e");
+        Tuples mat = new Tuples();
+        for (int i = 0; i < MATERIALS.length; i++) {
+            mat.create("_:m" + i).set("_:m" + i, "type", cls(g, "Material", ws))
+                    .set("_:m" + i, "label", new Text(MATERIALS[i]));
+        }
+        this.materials = created(workshop.assertTuples(mat.build(), Optional.of(START)), mat.build(), MATERIALS.length, "_:m");
+    }
+
+    /** Refs to the things the assert created, in order of their temp names {@code prefix0..}. */
+    private static List<Value> created(Receipt r, List<Tuple> tuples, int n, String prefix) {
+        Value[] out = new Value[n];
+        for (int i = 0; i < tuples.size(); i++) {
+            Tuple t = tuples.get(i);
+            if (t.attribute().isEmpty()) {
+                String name = ((Temp) t.identity()).name();
+                out[Integer.parseInt(name.substring(prefix.length()))] = new Ref(new Id(r.id() + "/" + i));
+            }
+        }
+        return List.of(out);
+    }
+
+    private static Value cls(Graph g, String label, String scope) {
+        return new Ref(new Id(Domains.classIn(g, label, scope)));
+    }
+
+    /**
+     * Loads the ontologies into the empty log, then opens the engine, the graph and the four
+     * checked systems, and creates the 10 exercises and 5 materials.
+     */
+    public static Generator open(Path repoRoot, Path log, Clock clock) {
+        Domains.load(repoRoot, log, clock);
+        FileEventLog file = new FileEventLog(log);
+        Engine engine = new Engine(file, clock);
+        CoreOntologySurface core = new CoreOntologySurface(engine, new Actor("khora:ontology", Optional.empty()));
+        engine.register(core, engine.lastPosition() + 1);
+        core.ensureSeeded(file);
+        Graph graph = new Graph();
+        GraphSurface surface = new GraphSurface(graph, engine, new Actor("khora:graph", Optional.empty()));
+        engine.register(surface, 1);
+        Khora n = system(engine, clock, graph, surface, "nutrition", "Nutrition");
+        Khora f = system(engine, clock, graph, surface, "fitness", "Fitness");
+        Khora s = system(engine, clock, graph, surface, "sleep", "Sleep");
+        Khora w = system(engine, clock, graph, surface, "workshop", "Workshop");
+        return new Generator(graph, surface, n, f, s, w, graph);
+    }
+
+    private static Khora system(Engine engine, Clock clock, Graph graph, GraphSurface surface, String name,
+            String scopeLabel) {
+        String scope = graph.scopeNamed(scopeLabel).orElseThrow();
+        Khora k = Khora.forSystem(engine, name, clock, graph, surface::appliedPosition, graph, scope);
+        engine.register(k, engine.lastPosition() + 1);
+        return k;
+    }
+
+    public Graph graph() {
+        return graph;
+    }
+
+    public GraphSurface surface() {
+        return surface;
+    }
+
+    /**
+     * Writes up to {@code records} more records, stopping early when {@code limit} of wall time is
+     * used up (checked before each record). The counter and the latest meal carry over between calls.
+     */
+    public Written write(int records, Duration limit) {
+        long start = System.nanoTime();
+        long events = 0;
+        long statements = 0;
+        int done = 0;
+        boolean stopped = false;
+        while (done < records) {
+            if (System.nanoTime() - start >= limit.toNanos()) {
+                stopped = true;
+                break;
+            }
+            Instant at = START.plusSeconds(60L * counter);
+            Tuples t = switch (ORDER.charAt(counter % ORDER.length())) {
+                case 'S' -> night(at);
+                case 'N' -> meal(at);
+                case 'F' -> workout(at);
+                default -> projectRecord(at);
+            };
+            List<Tuple> tuples = t.build();
+            Khora k = switch (ORDER.charAt(counter % ORDER.length())) {
+                case 'S' -> sleep;
+                case 'N' -> nutrition;
+                case 'F' -> fitness;
+                default -> workshop;
+            };
+            Receipt r = k.assertTuples(tuples, Optional.of(at));
+            if (ORDER.charAt(counter % ORDER.length()) == 'N') {
+                latestMeal = r.id() + "/0";
+            }
+            long creates = 0;
+            for (Tuple x : tuples) {
+                if (x.attribute().isPresent()) {
+                    statements++;
+                } else {
+                    creates++;
+                }
+            }
+            statements += creates; // the checked system adds one member_of per created thing
+            events++;
+            counter++;
+            done++;
+        }
+        return new Written(done, events, statements, stopped, Duration.ofNanos(System.nanoTime() - start));
+    }
+
+    private Tuples meal(Instant at) {
+        return new Tuples()
+                .create("_:meal").set("_:meal", "type", meal)
+                .set("_:meal", "eaten_at", new InstantValue(at))
+                .set("_:meal", "grams", num(50 + random.nextInt(600)))
+                .create("_:p").set("_:p", "type", product).set("_:p", "label", new Text("Product " + counter))
+                .set("_:meal", "contains", new Ref(new Temp("_:p")));
+    }
+
+    private Tuples workout(Instant at) {
+        workouts++;
+        Tuples t = new Tuples().create("_:w").set("_:w", "type", workout)
+                .set("_:w", "started_at", new InstantValue(at));
+        if (workouts % 2 == 0 && latestMeal != null) {
+            t.set("_:w", "after_meal", new Ref(new Id(latestMeal)));
+        }
+        for (int i = 0; i < 3; i++) {
+            String s = "_:s" + i;
+            t.create(s).set(s, "type", set)
+                    .set(s, "of_exercise", exercises.get(random.nextInt(exercises.size())))
+                    .set(s, "in_workout", new Ref(new Temp("_:w")))
+                    .set(s, "reps", num(1 + random.nextInt(12)))
+                    .set(s, "weight_kg", num(10 + random.nextInt(150)));
+        }
+        return t;
+    }
+
+    private Tuples night(Instant at) {
+        Tuples t = new Tuples().create("_:n").set("_:n", "type", night)
+                .set("_:n", "went_to_bed_at", new InstantValue(at));
+        for (int i = 0; i < 4; i++) {
+            String p = "_:p" + i;
+            t.create(p).set(p, "type", phase).set(p, "in_night", new Ref(new Temp("_:n")))
+                    .set(p, "phase_kind", new Text(PHASES[i])).set(p, "minutes", num(10 + random.nextInt(120)));
+        }
+        return t;
+    }
+
+    private Tuples projectRecord(Instant at) {
+        Tuples t = new Tuples().create("_:pr").set("_:pr", "type", project)
+                .set("_:pr", "ordered_at", new InstantValue(at))
+                .create("_:c").set("_:c", "type", cabinet).set("_:c", "in_project", new Ref(new Temp("_:pr")));
+        for (int i = 0; i < 6; i++) {
+            String p = "_:part" + i;
+            t.create(p).set(p, "type", part).set(p, "in_furniture", new Ref(new Temp("_:c")))
+                    .set(p, "of_material", materials.get(random.nextInt(materials.size())))
+                    .set(p, "width_mm", num(100 + random.nextInt(900)))
+                    .set(p, "height_mm", num(100 + random.nextInt(1900)))
+                    .set(p, "cost_eur", num(2 + random.nextInt(60)));
+        }
+        return t;
+    }
+
+    private static Value num(long n) {
+        return new Number(BigDecimal.valueOf(n));
+    }
+}
