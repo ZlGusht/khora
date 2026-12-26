@@ -11,8 +11,11 @@ public interface EventLog {
 
     /**
      * Appends the events in order and returns the position of the first; their positions are
-     * consecutive. An empty list appends nothing and returns {@code lastPosition() + 1}. This default
-     * appends one by one; a log may write the whole group at once.
+     * consecutive. An empty list appends nothing and returns {@code lastPosition() + 1}.
+     *
+     * <p>This default appends one by one: it is not atomic, and the positions are consecutive only
+     * when this is the log's single writer. A log shared by several writers (other instances or
+     * processes) must override it and write the whole group atomically.
      */
     default long appendAll(List<Event> events) {
         if (events.isEmpty()) {

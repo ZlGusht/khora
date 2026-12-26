@@ -398,4 +398,74 @@ class KhoraTest {
         Assert second = (Assert) log.readFrom(receipts.get(1).position()).getFirst().event().body().action();
         assertEquals(3, second.tuples().size());
     }
+
+    /** Adds a {@code title} property of Note with {@code maxCount 1}. */
+    private void addTitleProperty() {
+        checked.assertTuples(new Tuples()
+                .create("_:title").set("_:title", "type", new Ref(new Id(Core.PROPERTY)))
+                .set("_:title", "label", new Text("title"))
+                .set("_:title", "domain", new Ref(new Id(noteClass())))
+                .set("_:title", "range", new Ref(new Id(Core.TEXT)))
+                .set("_:title", "maxCount", new khora.event.Value.Number(java.math.BigDecimal.ONE))
+                .build(), Optional.empty());
+    }
+
+    private static List<khora.event.Tuple> title(String thing, String text) {
+        return List.of(new khora.event.Tuple(new Id(thing), Optional.of("title"), Optional.of(new Text(text))));
+    }
+
+    @Test
+    void twoDraftsAboutTheSameStoredThingAreRefused() {
+        startChecked();
+        addTitleProperty();
+        String note = checked.assertTuples(checkedNote("one"), Optional.empty()).id() + "/0";
+        long before = engine.lastPosition();
+
+        RefusedException e = assertThrows(RefusedException.class, () -> checked.assertAll(List.of(
+                new Draft(title(note, "a"), Optional.empty()),
+                new Draft(title(note, "b"), Optional.empty()))));
+
+        assertEquals(OptionalInt.of(1), e.draft());
+        assertEquals(1, e.refusals().size());
+        assertEquals(0, e.refusals().getFirst().tupleIndex());
+        assertEquals(note + " is also stated by draft 0 of this group", e.refusals().getFirst().reason());
+        assertEquals(before, engine.lastPosition());
+    }
+
+    @Test
+    void twoDraftsRetractingTheSameStatementAreRefused() {
+        startChecked();
+        String body = checked.assertTuples(checkedNote("one"), Optional.empty()).id() + "/2";
+        long before = engine.lastPosition();
+        List<khora.event.Tuple> retract = new Tuples().retract(body).build();
+
+        RefusedException e = assertThrows(RefusedException.class, () -> checked.assertAll(List.of(
+                new Draft(checkedNote("two"), Optional.empty()),
+                new Draft(retract, Optional.empty()),
+                new Draft(retract, Optional.empty()))));
+
+        assertEquals(OptionalInt.of(2), e.draft());
+        assertEquals(body + " is also stated by draft 1 of this group", e.refusals().getFirst().reason());
+        assertEquals(before, engine.lastPosition());
+    }
+
+    @Test
+    void twoDraftsAboutDifferentStoredThingsAreAccepted() {
+        startChecked();
+        addTitleProperty();
+        String one = checked.assertTuples(checkedNote("one"), Optional.empty()).id() + "/0";
+        String two = checked.assertTuples(checkedNote("two"), Optional.empty()).id() + "/0";
+        long before = engine.lastPosition();
+
+        List<Receipt> receipts = checked.assertAll(List.of(
+                new Draft(title(one, "a"), Optional.empty()),
+                new Draft(title(two, "b"), Optional.empty())));
+
+        assertEquals(List.of(before + 1, before + 2), receipts.stream().map(Receipt::position).toList());
+    }
+
+    @Test
+    void aDraftRefusesANullOccurred() {
+        assertThrows(NullPointerException.class, () -> new Draft(note(), null));
+    }
 }

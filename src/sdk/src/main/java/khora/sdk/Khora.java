@@ -3,7 +3,9 @@ package khora.sdk;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.LongSupplier;
 import khora.engine.Delivery;
@@ -125,11 +127,26 @@ public final class Khora implements Surface {
 
     /**
      * Emits one assert per draft, in order, at consecutive positions, with one log write for the
-     * group. Each draft becomes its own event, with its own id and {@code occurred}. When this handle
-     * checks, every draft is checked first, the default scope included, against the graph as it is
-     * before the group: so a draft cannot refer to a thing another draft of the group creates.
+     * group. Each draft becomes its own event, with its own id and {@code occurred}.
      *
-     * @throws RefusedException naming the first refused draft; nothing of the group is emitted then
+     * <p>When this handle checks, every draft is checked first, the default scope included, against
+     * the graph as it is before the group. Two limits follow:
+     *
+     * <ul>
+     *   <li>a draft cannot refer to a thing another draft of the group creates: it is refused as an
+     *       unknown thing;
+     *   <li>a stored id (an {@link Id}) may be the identity of tuples in only one draft of the group:
+     *       a statement about a stored thing, or a retraction of a stored statement, in a second draft
+     *       is refused, even when the two would be accepted one after the other. Limits counted on
+     *       stored things ({@code maxCount}, the {@code member_of} of a retyped thing, a retraction)
+     *       are checked per draft, so this guard keeps a group from breaking them. Several tuples
+     *       about the same stored id within one draft are checked as in {@link #assertTuples}.
+     * </ul>
+     *
+     * <p>Ids used only as ref values are not limited.
+     *
+     * @throws RefusedException naming the first refused draft (for a stored id in two drafts, the
+     *     later one); nothing of the group is emitted then
      */
     public List<Receipt> assertAll(List<Draft> drafts) {
         List<List<Tuple>> checkedTuples = new ArrayList<>(drafts.size());
@@ -144,6 +161,9 @@ public final class Khora implements Surface {
             }
             checkedTuples.add(tuples);
         }
+        if (checker != null) {
+            refuseStoredIdsInTwoDrafts(checkedTuples);
+        }
         List<Event> events = new ArrayList<>(drafts.size());
         for (int i = 0; i < drafts.size(); i++) {
             events.add(assertEvent(checkedTuples.get(i), drafts.get(i).occurred()));
@@ -151,6 +171,24 @@ public final class Khora implements Surface {
         return engine.emitAll(this, events).stream()
                 .map(logged -> new Receipt(logged.event().id(), logged.position()))
                 .toList();
+    }
+
+    /** Refuses the group when a stored id is the identity of tuples in more than one draft. */
+    private static void refuseStoredIdsInTwoDrafts(List<List<Tuple>> drafts) {
+        Map<Id, Integer> firstDraft = new HashMap<>();
+        for (int i = 0; i < drafts.size(); i++) {
+            int draft = i;
+            List<Tuple> tuples = drafts.get(i);
+            for (int k = 0; k < tuples.size(); k++) {
+                if (tuples.get(k).identity() instanceof Id id) {
+                    int j = firstDraft.computeIfAbsent(id, unused -> draft);
+                    if (j != draft) {
+                        throw new RefusedException(draft, List.of(new khora.ontology.Refusal(k,
+                                id.value() + " is also stated by draft " + j + " of this group")));
+                    }
+                }
+            }
+        }
     }
 
     private Event assertEvent(List<Tuple> tuples, Optional<Instant> occurred) {
