@@ -93,7 +93,7 @@ class FileEventLogTest {
                 StandardCharsets.UTF_8,
                 java.nio.file.StandardOpenOption.APPEND);
 
-        LogFormatException e = assertThrows(LogFormatException.class, () -> log.readFrom(1));
+        LogVersionException e = assertThrows(LogVersionException.class, () -> log.readFrom(1));
 
         assertTrue(e.getMessage().contains("line 2"), e.getMessage());
         assertTrue(e.getMessage().contains(

@@ -153,7 +153,7 @@ public final class FileEventLog implements EventLog {
                 throw new IllegalArgumentException("missing version \"v\"");
             }
             if (!v.canConvertToInt() || v.intValue() != VERSION) {
-                throw new IllegalArgumentException("unknown version " + v.asText()
+                throw new LogVersionException("line " + lineNumber + ": unknown version " + v.asText()
                         + ": this log was written in another format; delete it (Disposable log)");
             }
             JsonNode event = node.get("event");
@@ -161,6 +161,8 @@ public final class FileEventLog implements EventLog {
                 throw new IllegalArgumentException("missing event object");
             }
             return EventJson.read(event);
+        } catch (LogVersionException e) {
+            throw e;
         } catch (JsonProcessingException e) {
             throw new LogFormatException("line " + lineNumber + ": not valid JSON: " + e.getOriginalMessage(), e);
         } catch (RuntimeException e) {

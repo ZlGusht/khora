@@ -31,6 +31,7 @@ import khora.graph.Graph;
 import khora.graph.GraphSurface;
 import khora.log.file.FileEventLog;
 import khora.log.file.LogFormatException;
+import khora.log.file.LogVersionException;
 import khora.ontology.CoreOntologySurface;
 import khora.ontology.Refusal;
 import khora.sdk.Khora;
@@ -74,7 +75,8 @@ public final class Cli {
             exit codes:
               0  success
               2  a user error: bad input, refused tuples, missing KHORA_ACTOR, an unusable KHORA_LOG,
-                 a log not started by the core seed (Disposable log: delete it), an unknown stored id,
+                 a log in another format or not started by the core seed (Disposable log: delete it),
+                 an unknown stored id,
                  an unknown or ambiguous label, the graph behind --at-least
               1  a broken log: a malformed line, or the file failing to read or write""";
 
@@ -129,6 +131,10 @@ public final class Cli {
             return 2;
         } catch (UserError e) {
             err.println("khora: " + e.getMessage());
+            err.println(HELP_HINT);
+            return 2;
+        } catch (LogVersionException e) {
+            err.println("khora: " + logPath() + ": " + e.getMessage());
             err.println(HELP_HINT);
             return 2;
         } catch (LogFormatException | UncheckedIOException e) {

@@ -9,12 +9,12 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import khora.engine.Engine;
 import khora.engine.LoggedEvent;
 import khora.event.Action.Answer;
-import khora.event.Result;
 import khora.event.Action.Assert;
 import khora.event.Action.Read;
 import khora.event.Actor;
@@ -25,6 +25,8 @@ import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
 import khora.event.Query;
 import khora.event.Query.ByType;
+import khora.event.Result;
+import khora.event.Result.Thing;
 import khora.event.Value.Ref;
 import khora.event.Value.Text;
 import khora.graph.Graph;
@@ -169,15 +171,18 @@ class KhoraTest {
     }
 
     @Test
-    void queryResultMatchesGraphQuery() {
+    void queryResultIsRebuiltFromTheAnswer() {
         start();
         Receipt r = khora.assertTuples(new Tuples().create("_:n").set("_:n", "type", new Ref(new Id(NOTE)))
                 .set("_:n", "label", new Text("first")).build(), Optional.empty());
 
         Result result = khora.query(Q, r.position());
 
-        assertEquals(g.query(Q), result);
-        assertEquals(List.of(new Text("first")), result.things().getFirst().attributes().get("label"));
+        Thing noteClass = new Thing(NOTE, Map.of("label", List.of(new Text("Note"))), Map.of());
+        assertEquals(List.of(new Thing(r.id() + "/0",
+                        Map.of("type", List.of(new Ref(new Id(NOTE))), "label", List.of(new Text("first"))),
+                        Map.of(NOTE, noteClass))),
+                result.things());
     }
 
     // ---- the checked handle ----

@@ -1,10 +1,13 @@
 package khora.graph;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -21,12 +24,12 @@ import khora.event.Emitted;
 import khora.event.Event;
 import khora.event.EventId;
 import khora.event.EventJson;
-import khora.event.Result;
-import khora.event.Value;
 import khora.event.Identity.Id;
 import khora.event.Identity.Temp;
 import khora.event.Query.ByType;
+import khora.event.Result;
 import khora.event.Tuple;
+import khora.event.Value;
 import khora.event.Value.Ref;
 import khora.event.Value.Text;
 import khora.ontology.Core;
@@ -122,7 +125,7 @@ class GraphSurfaceTest {
         assertEquals(new Answer(4, List.of(m + "/0"),
                         List.of(m + "/1", m + "/2", m + "/3", m + "/4", o + "/2", o + "/3", m + "/6", m + "/7")),
                 answer.body().action());
-        assertTrue(!EventJson.write(answer).contains("\"attributes\""), EventJson.write(answer));
+        assertFalse(EventJson.write(answer).contains("\"attributes\""), EventJson.write(answer));
     }
 
     @Test
@@ -154,9 +157,9 @@ class GraphSurfaceTest {
 
         engine.emit((e, d) -> {}, GraphTest.assertOf(List.of(GraphTest.retract(meal.id() + "/4"))));
 
-        List<Value> grams = List.of(new Value.Number(new java.math.BigDecimal(100)));
+        List<Value> grams = List.of(new Value.Number(new BigDecimal(100)));
         assertEquals(grams, Result.of(seen, graph).things().getFirst().attributes().get("grams"));
-        assertEquals(null, graph.query(GraphTest.all(GraphTest.MEAL)).things().getFirst().attributes().get("grams"));
+        assertNull(graph.query(GraphTest.all(GraphTest.MEAL)).things().getFirst().attributes().get("grams"));
     }
 
     /** An assert the graph refuses: a ref to a thing no assert created. */

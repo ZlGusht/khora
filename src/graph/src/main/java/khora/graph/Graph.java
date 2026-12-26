@@ -48,7 +48,6 @@ public final class Graph implements OntologyView, Statements {
 
     static final String RETRACTED = Checker.RETRACTED;
 
-
     /** Thing id to the ids of its statements, in the order they were asserted. */
     private final Map<String, List<String>> things = new LinkedHashMap<>();
 

@@ -83,4 +83,25 @@ class ResultTest {
 
         assertEquals("statement x/1 is not known", e.getMessage());
     }
+
+    @Test
+    void statementListedTwiceIsRefused() {
+        store("a/1", "a/0", "name", new Text("a"));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> Result.of(new Answer(1, List.of("a/0"), List.of("a/1", "a/1")), statements));
+
+        assertEquals("statement a/1 is listed twice", e.getMessage());
+    }
+
+    @Test
+    void statementOfAThingTheAnswerDoesNotReturnIsRefused() {
+        store("a/1", "a/0", "name", new Text("a"));
+        store("b/1", "b/0", "name", new Text("b"));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> Result.of(new Answer(1, List.of("a/0"), List.of("a/1", "b/1")), statements));
+
+        assertEquals("statement b/1 is about b/0, which the answer neither matched nor expanded", e.getMessage());
+    }
 }

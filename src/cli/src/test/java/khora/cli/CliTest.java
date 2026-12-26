@@ -596,14 +596,14 @@ class CliTest {
                         new Temp("_:n"), Optional.empty(), Optional.empty())))));
         Files.writeString(log(), "{\"v\":1,\"event\":" + EventJson.write(old) + "}\n");
 
-        assertEquals(1, run(env(true), "query", "--type", "Note"));
+        assertEquals(2, run(env(true), "query", "--type", "Note"));
         assertTrue(err().contains("unknown version 1: this log was written in another format; delete it (Disposable log)"),
                 err());
         assertFalse(err().contains("\tat "), err());
     }
 
     @Test
-    void oldLogIsRefusedWithDisposableLogMessage() throws IOException {
+    void logWithoutTheSeedIsRefusedWithDisposableLogMessage() throws IOException {
         Event old = new Event(EventId.next(), Optional.empty(), Optional.empty(), Optional.empty(),
                 new Emitted(new Actor("x", Optional.empty()), new Assert(List.of(new Tuple(
                         new Temp("_:n"), Optional.empty(), Optional.empty())))));
