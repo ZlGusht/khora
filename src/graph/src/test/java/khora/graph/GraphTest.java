@@ -490,4 +490,127 @@ class GraphTest {
         assertFalse(g.hasStatement(e.id() + "/0"));
         assertFalse(g.hasStatement("bogus/1"));
     }
+
+    private Event classes(String... names) {
+        List<Tuple> t = new java.util.ArrayList<>();
+        for (String n : names) {
+            t.add(create("_:" + n));
+            t.add(tuple("_:" + n, "type", ref(Core.CLASS)));
+        }
+        return assertOf(t);
+    }
+
+    private Event thing(String type) {
+        return assertOf(List.of(create("_:t"), tuple("_:t", "type", ref(type))));
+    }
+
+    @Test
+    void subclassOfSubclassIsFound() {
+        Event cs = classes("A", "B");
+        graph.apply(cs);
+        String a = cs.id() + "/0";
+        String b = cs.id() + "/2";
+        graph.apply(assertOf(List.of(statement(a, "subClassOf", ref(MEAL)), statement(b, "subClassOf", ref(a)))));
+        Event t = thing(b);
+        graph.apply(t);
+
+        assertEquals(List.of(t.id() + "/0"), ids(all(MEAL)));
+        assertEquals(List.of(t.id() + "/0"), ids(all(a)));
+    }
+
+    @Test
+    void retractedTypeLeavesTheIndex() {
+        Event t = thing(MEAL);
+        graph.apply(t);
+        graph.apply(assertOf(List.of(retract(t.id() + "/1"))));
+
+        assertEquals(List.of(), ids(allMeals()));
+    }
+
+    @Test
+    void retractedSubClassOfCutsTheBranch() {
+        Event cs = classes("A");
+        graph.apply(cs);
+        String a = cs.id() + "/0";
+        Event sub = assertOf(List.of(statement(a, "subClassOf", ref(MEAL))));
+        graph.apply(sub);
+        Event t = thing(a);
+        graph.apply(t);
+        assertEquals(List.of(t.id() + "/0"), ids(allMeals()));
+
+        graph.apply(assertOf(List.of(retract(sub.id() + "/0"))));
+
+        assertEquals(List.of(), ids(allMeals()));
+        assertEquals(List.of(t.id() + "/0"), ids(all(a)));
+    }
+
+    @Test
+    void twoTypesUnderOneClassReturnOnce() {
+        Event cs = classes("A");
+        graph.apply(cs);
+        String a = cs.id() + "/0";
+        graph.apply(assertOf(List.of(statement(a, "subClassOf", ref(MEAL)))));
+        Event t = assertOf(List.of(create("_:t"), tuple("_:t", "type", ref(a)), tuple("_:t", "type", ref(MEAL))));
+        graph.apply(t);
+
+        assertEquals(List.of(t.id() + "/0"), ids(allMeals()));
+    }
+
+    @Test
+    void classAssertedAfterInstancesIsFound() {
+        String later = "00000000-0000-7000-8000-0000000000ff/0";
+        Event t = assertOf(List.of(create("_:t")));
+        graph.apply(t);
+        // A type value must name an existing thing, so the class is created first, then the index must key on its id.
+        Event cs = classes("Late");
+        graph.apply(cs);
+        String late = cs.id() + "/0";
+        Event i = thing(late);
+        graph.apply(i);
+        graph.apply(assertOf(List.of(statement(late, "subClassOf", ref(MEAL)))));
+
+        assertEquals(List.of(i.id() + "/0"), ids(allMeals()));
+        assertEquals(List.of(), ids(all(later)));
+    }
+
+    @Test
+    void subClassOfCycleEnds() {
+        Event cs = classes("A", "B");
+        graph.apply(cs);
+        String a = cs.id() + "/0";
+        String b = cs.id() + "/2";
+        graph.apply(assertOf(List.of(statement(a, "subClassOf", ref(b)), statement(b, "subClassOf", ref(a)))));
+        Event ta = thing(a);
+        Event tb = thing(b);
+        graph.apply(ta);
+        graph.apply(tb);
+
+        assertEquals(List.of(ta.id() + "/0", tb.id() + "/0"), ids(all(a)));
+        assertEquals(List.of(ta.id() + "/0", tb.id() + "/0"), ids(all(b)));
+    }
+
+    @Test
+    void retractingANonRefTypeDoesNotThrow() {
+        Event t = assertOf(List.of(create("_:t"), tuple("_:t", "type", new Text("x")), tuple("_:t", "subClassOf", new Text("y"))));
+        graph.apply(t);
+        graph.apply(assertOf(List.of(retract(t.id() + "/1"), retract(t.id() + "/2"))));
+        graph.apply(assertOf(List.of(retract(t.id() + "/1"))));
+
+        assertEquals(List.of(), ids(allMeals()));
+    }
+
+    @Test
+    void queryDoesNotScanOtherClasses() {
+        List<Tuple> tuples = new java.util.ArrayList<>();
+        for (int i = 0; i < 1000; i++) {
+            tuples.add(create("_:p" + i));
+            tuples.add(tuple("_:p" + i, "type", ref(PRODUCT)));
+        }
+        graph.apply(assertOf(tuples));
+        graph.apply(thing(MEAL));
+        graph.resetVisited();
+
+        assertEquals(1, ids(allMeals()).size());
+        assertTrue(graph.visited() <= 1, "visited " + graph.visited());
+    }
 }

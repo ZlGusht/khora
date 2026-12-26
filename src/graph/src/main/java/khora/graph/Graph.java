@@ -3,6 +3,7 @@ package khora.graph;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,8 +55,33 @@ public final class Graph implements OntologyView, Statements {
     private final Map<String, Statement> statements = new HashMap<>();
     private final Set<String> retracted = new HashSet<>();
 
-    /** The ids of the non-retracted {@code type} statements whose value is a ref, in assert order. */
-    private final Set<String> typeStatements = new LinkedHashSet<>();
+    /**
+     * A class id, as a {@code type} value names it (the class need not exist yet), to the ids of
+     * the non-retracted {@code type} statements naming it, in assert order.
+     */
+    private final Map<String, Set<String>> typesByClass = new HashMap<>();
+
+    /** The apply sequence of each indexed {@code type} statement, so a merge keeps assert order. */
+    private final Map<String, Long> typeSequence = new HashMap<>();
+
+    private long nextTypeSequence;
+
+    /**
+     * A class id to the ids of the non-retracted {@code subClassOf} statements whose value refers
+     * to it: the reverse of the edges {@link #superClassesOf} follows. A statement's subject is the subclass.
+     */
+    private final Map<String, Set<String>> subclassStatements = new HashMap<>();
+
+    /** Test seam, not part of the API: the type statements {@code byType} visited since the last reset. */
+    private long visited;
+
+    long visited() {
+        return visited;
+    }
+
+    void resetVisited() {
+        visited = 0;
+    }
 
     /** Label text to the ids of the non-retracted {@code label} statements with it, in assert order. */
     private final Map<String, Set<String>> byLabel = new HashMap<>();
@@ -116,19 +142,34 @@ public final class Graph implements OntologyView, Statements {
         for (Statement s : added) {
             statements.put(s.id(), s);
             things.get(s.subject()).add(s.id());
-            if (s.attribute().equals(Core.TYPE) && s.value() instanceof Ref) {
-                typeStatements.add(s.id());
+            if (s.attribute().equals(Core.TYPE) && s.value() instanceof Ref(Id(String cls))) {
+                typesByClass.computeIfAbsent(cls, k -> new LinkedHashSet<>()).add(s.id());
+                typeSequence.put(s.id(), nextTypeSequence++);
+            } else if (s.attribute().equals(Core.SUB_CLASS_OF) && s.value() instanceof Ref(Id(String parent))) {
+                subclassStatements.computeIfAbsent(parent, k -> new LinkedHashSet<>()).add(s.id());
             } else if (s.attribute().equals(Core.LABEL) && s.value() instanceof Text(String label)) {
                 byLabel.computeIfAbsent(label, k -> new LinkedHashSet<>()).add(s.id());
             }
         }
         for (String id : retracting) {
             retracted.add(id);
-            typeStatements.remove(id);
             Statement s = statements.get(id);
+            if (s.attribute().equals(Core.TYPE) && s.value() instanceof Ref(Id(String cls))) {
+                typeSequence.remove(id);
+                dropFrom(typesByClass, cls, id);
+            } else if (s.attribute().equals(Core.SUB_CLASS_OF) && s.value() instanceof Ref(Id(String parent))) {
+                dropFrom(subclassStatements, parent, id);
+            }
             if (s.attribute().equals(Core.LABEL) && s.value() instanceof Text(String label)) {
                 byLabel.getOrDefault(label, Set.of()).remove(id);
             }
+        }
+    }
+
+    private static void dropFrom(Map<String, Set<String>> index, String key, String id) {
+        Set<String> ids = index.get(key);
+        if (ids != null) {
+            ids.remove(id);
         }
     }
 
@@ -186,25 +227,41 @@ public final class Graph implements OntologyView, Statements {
 
     /**
      * The things with a live type whose classes include the query's class, in the order of their
-     * type statements, then filtered by scope and time range.
+     * type statements, then filtered by scope and time range. Only the asked class and the classes
+     * below it are visited, through the index.
      */
     private Set<String> byType(ByType q) {
-        Map<String, Boolean> under = new HashMap<>();
         Ref scope = q.scopeId().map(id -> new Ref(new Id(id))).orElse(null);
+        List<String> selected = new ArrayList<>();
+        for (String cls : classesAtOrBelow(q.classId())) {
+            selected.addAll(typesByClass.getOrDefault(cls, Set.of()));
+        }
+        visited += selected.size();
+        selected.sort(Comparator.comparingLong(typeSequence::get));
         Set<String> ids = new LinkedHashSet<>();
-        for (String statementId : typeStatements) {
-            Statement s = statements.get(statementId);
-            if (!(s.value() instanceof Ref(Id(String type)))
-                    || !under.computeIfAbsent(type, t -> superClassesOf(t).contains(q.classId()))) {
-                continue;
-            }
-            String thing = s.subject();
+        for (String statementId : selected) {
+            String thing = statements.get(statementId).subject();
             if ((scope == null || live(thing, Core.MEMBER_OF).contains(scope))
                     && (q.timeAttribute().isEmpty() || inRange(thing, q.timeAttribute().get(), q.from(), q.to()))) {
                 ids.add(thing);
             }
         }
         return ids;
+    }
+
+    /** The class and every class below it through live {@code subClassOf}, each once, so a cycle ends. */
+    private Set<String> classesAtOrBelow(String classId) {
+        Set<String> out = new LinkedHashSet<>();
+        Deque<String> todo = new ArrayDeque<>(List.of(classId));
+        while (!todo.isEmpty()) {
+            String c = todo.pop();
+            if (out.add(c)) {
+                for (String statementId : subclassStatements.getOrDefault(c, Set.of())) {
+                    todo.push(statements.get(statementId).subject());
+                }
+            }
+        }
+        return out;
     }
 
     /** Whether the thing has an instant under the attribute in {@code [from, to)}; an empty bound is open. */
